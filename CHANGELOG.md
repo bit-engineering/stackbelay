@@ -6,6 +6,14 @@ All notable changes to StackBelay. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **Restores start the image versions from backup time by default**: the
+  restore page now preselects the pinned versions for every restore, not
+  only for snapshots of another host. Starting with the tags from
+  `compose.yml` is still available. If a recorded image can no longer be
+  pulled, the stack stays stopped after the restore.
+
 ### Fixed
 
 - **Stacks added or removed while the manager runs** (#53) are picked up

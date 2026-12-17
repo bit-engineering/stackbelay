@@ -429,8 +429,8 @@ repository (issue #1).
   Backups tab lists and the restore accepts. Restoring another host's
   snapshots is admin-only. Backups always use this host's name.
 - **Restore page**: for a stack without directory, no safety snapshot,
-  "start" off, pinned versions on; for another host's snapshot "do not
-  start" and pinned versions preselected, plus the caveats (UID/GID, ports,
+  "start" off; for another host's snapshot "do not
+  start" preselected, plus the caveats (UID/GID, ports,
   networks, paths outside the stack directory).
 - **Download limit**: restore option `limit_download_kib`, passed to every
   restic command of the job as `--limit-download`.
@@ -454,13 +454,16 @@ the record instead would only lose history and needs table rebuilds of
 
 Restore option **image versions** (`pin_images`, worker `--pin-images`):
 
-- *tags* (default): start as `compose.yml` says.
-- *pinned*: run the repo digests from `metadata.txt`.
+- *pinned*: run the repo digests from `metadata.txt`. Preselected on the
+  restore page for every restore: a restore brings back the state that ran
+  at backup time, and newer images could migrate the restored data. The
+  worker command line pins only with `--pin-images`.
 - *pinned with tag fallback* (`tag_fallback`, issue #12): a service whose
   digest the registry no longer has ("manifest unknown",
   `docker.IsImageNotFound`) starts with its tag; network, login and
   permission errors never fall back. Listed on the job page
   (`result.unpinned`). Opt-in, never used by the rollback of an update.
+- *tags*: start as `compose.yml` says.
 
 How *pinned* works (`Pipeline.preparePinning`; `compose.yml` is never
 modified). Steps 1–3 run after the restore and before the start, so a

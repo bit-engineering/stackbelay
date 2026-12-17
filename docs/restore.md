@@ -28,14 +28,18 @@ snapshot.
 
 | Option | Starts with |
 |---|---|
-| Tags (default) | the images the compose file names, as `docker compose up` would |
-| Pinned | the exact image digests from backup time (`metadata.txt`) |
+| Pinned (default) | the exact image digests from backup time (`metadata.txt`) |
 | Pinned with tag fallback | the digests; a service whose digest the registry no longer has starts with its tag |
+| Tags | the images the compose file names, as `docker compose up` would; possibly newer than the restored data |
 
 Pinning applies to this one start only; `compose.yml` is never changed. A
 later **Up** or update uses the tags again. The Status tab marks pinned
 services, and **Unpin now** switches back to the tags. To keep a version
 for good, write its digest into the compose file.
+
+If a pinned image can no longer be pulled, the files are restored but the
+stack stays stopped: start it with the tags, or restore again with the tag
+fallback.
 
 Locally built images have no digest and always use the compose file.
 

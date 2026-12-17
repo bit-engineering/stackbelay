@@ -184,6 +184,9 @@ func TestRestoreJob(t *testing.T) {
 	if strings.Contains(r.body, `name="method"`) {
 		t.Fatal("restore method offered: every restore runs in place (#33)")
 	}
+	if !strings.Contains(r.body, `name="images" value="pinned" checked`) || strings.Contains(r.body, `value="tags" checked`) {
+		t.Fatal("the image versions from backup time are not the default")
+	}
 	for _, bad := range []string{"bbbbbbbb22222222", "../x", ""} {
 		expect(t, e.do(bob, http.MethodGet, "/stacks/web/restore?snapshot="+url.QueryEscape(bad), nil, nil), http.StatusNotFound, "")
 	}
