@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MB512/stackbelay/internal/docker"
-	"github.com/MB512/stackbelay/internal/jobs"
-	"github.com/MB512/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/docker"
+	"github.com/bit-engineering/stackbelay/internal/jobs"
+	"github.com/bit-engineering/stackbelay/internal/restic"
 )
 
 const testJobID = "01JCZ8G3T4S5V6W7X8Y9Z0ABCD"

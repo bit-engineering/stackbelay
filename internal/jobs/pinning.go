@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/MB512/stackbelay/internal/docker"
-	"github.com/MB512/stackbelay/internal/stacks"
+	"github.com/bit-engineering/stackbelay/internal/docker"
+	"github.com/bit-engineering/stackbelay/internal/stacks"
 )
 
 // Compose override file names in the order "docker compose" looks for them.

@@ -63,7 +63,7 @@ Passwords and secret keys are stored encrypted and never sent back to the
 browser; an empty field keeps the stored value.
 
 **Locks.** While the repository owner runs `forget`, `prune` or `check`
-(e.g. [BelayPoint](https://github.com/MB512/belaypoint)), the repository is
+(e.g. [BelayPoint](https://github.com/bit-engineering/belaypoint)), the repository is
 locked. Backups wait up to `STACKBELAY_LOCK_WAIT`; a backup that still
 finds it locked ends **before** stopping the stack.
 

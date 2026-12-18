@@ -11,8 +11,8 @@ import (
 	"slices"
 	"syscall"
 
-	"github.com/MB512/stackbelay/internal/docker"
-	"github.com/MB512/stackbelay/internal/stacks"
+	"github.com/bit-engineering/stackbelay/internal/docker"
+	"github.com/bit-engineering/stackbelay/internal/stacks"
 )
 
 // MaxComposeBytes is the largest compose file the editor accepts.

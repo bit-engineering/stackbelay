@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/MB512/stackbelay/internal/secrets"
-	"github.com/MB512/stackbelay/internal/store"
+	"github.com/bit-engineering/stackbelay/internal/secrets"
+	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
 func TestRediscoverOnce(t *testing.T) {

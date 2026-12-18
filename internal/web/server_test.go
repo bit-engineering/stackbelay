@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MB512/stackbelay/internal/auth"
-	"github.com/MB512/stackbelay/internal/secrets"
-	"github.com/MB512/stackbelay/internal/store"
+	"github.com/bit-engineering/stackbelay/internal/auth"
+	"github.com/bit-engineering/stackbelay/internal/secrets"
+	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
 type testEnv struct {

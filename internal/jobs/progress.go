@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/MB512/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/restic"
 )
 
 // ProgressFile is the name of the progress file in a job directory. The

@@ -87,7 +87,7 @@ containers.
 
 ## Image tags
 
-`ghcr.io/mb512/stackbelay` for linux/amd64 and linux/arm64. It contains the
+`ghcr.io/bit-engineering/stackbelay` for linux/amd64 and linux/arm64. It contains the
 manager (web UI, scheduler) and the worker.
 
 | Tag | Meaning |

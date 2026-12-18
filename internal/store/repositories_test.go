@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MB512/stackbelay/internal/restic"
-	"github.com/MB512/stackbelay/internal/secrets"
+	"github.com/bit-engineering/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/secrets"
 )
 
 func stackID(t *testing.T, s *Store, name string) int64 {

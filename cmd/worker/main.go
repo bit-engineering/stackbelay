@@ -38,12 +38,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/MB512/stackbelay/internal/buildinfo"
-	"github.com/MB512/stackbelay/internal/config"
-	"github.com/MB512/stackbelay/internal/docker"
-	"github.com/MB512/stackbelay/internal/jobs"
-	"github.com/MB512/stackbelay/internal/restic"
-	"github.com/MB512/stackbelay/internal/stacks"
+	"github.com/bit-engineering/stackbelay/internal/buildinfo"
+	"github.com/bit-engineering/stackbelay/internal/config"
+	"github.com/bit-engineering/stackbelay/internal/docker"
+	"github.com/bit-engineering/stackbelay/internal/jobs"
+	"github.com/bit-engineering/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/stacks"
 )
 
 const usage = `usage:

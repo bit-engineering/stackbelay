@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/MB512/stackbelay/internal/store"
+	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
 func TestGlobalLogs(t *testing.T) {

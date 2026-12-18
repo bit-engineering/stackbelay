@@ -96,7 +96,7 @@ with a backup and automatic rollback. See the README for the setup.
   updates its own stack.
 - Only creating and reading restic operations: works with an append-only
   rest-server. Retention is left to the repository owner, e.g. with
-  [BelayPoint](https://github.com/MB512/belaypoint).
+  [BelayPoint](https://github.com/bit-engineering/belaypoint).
 
-[Unreleased]: https://github.com/MB512/stackbelay/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/MB512/stackbelay/releases/tag/v0.1.0
+[Unreleased]: https://github.com/bit-engineering/stackbelay/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/bit-engineering/stackbelay/releases/tag/v0.1.0

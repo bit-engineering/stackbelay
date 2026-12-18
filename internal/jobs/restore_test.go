@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/MB512/stackbelay/internal/stacks"
+	"github.com/bit-engineering/stackbelay/internal/stacks"
 )
 
 func restoreOpts() RestoreOptions { return RestoreOptions{SnapshotID: snapID[:8]} }

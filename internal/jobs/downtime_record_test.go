@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MB512/stackbelay/internal/docker"
+	"github.com/bit-engineering/stackbelay/internal/docker"
 )
 
 // tickingClock returns a clock that moves one minute per call, so the

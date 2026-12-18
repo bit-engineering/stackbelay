@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/MB512/stackbelay/internal/jobs"
+	"github.com/bit-engineering/stackbelay/internal/jobs"
 )
 
 // Job triggers.

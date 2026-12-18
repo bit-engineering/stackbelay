@@ -12,9 +12,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/MB512/stackbelay/internal/auth"
-	"github.com/MB512/stackbelay/internal/restic"
-	"github.com/MB512/stackbelay/internal/store"
+	"github.com/bit-engineering/stackbelay/internal/auth"
+	"github.com/bit-engineering/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
 // Repositories are global (issue #39): admins manage them on the

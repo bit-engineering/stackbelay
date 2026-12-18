@@ -4,8 +4,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/MB512/stackbelay/internal/jobs"
-	"github.com/MB512/stackbelay/internal/store"
+	"github.com/bit-engineering/stackbelay/internal/jobs"
+	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
 // snapshotRow is one line of the snapshot list on the Backups tab

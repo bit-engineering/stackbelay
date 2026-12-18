@@ -13,11 +13,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/MB512/stackbelay/internal/auth"
-	"github.com/MB512/stackbelay/internal/docker"
-	"github.com/MB512/stackbelay/internal/jobs"
-	"github.com/MB512/stackbelay/internal/stacks"
-	"github.com/MB512/stackbelay/internal/store"
+	"github.com/bit-engineering/stackbelay/internal/auth"
+	"github.com/bit-engineering/stackbelay/internal/docker"
+	"github.com/bit-engineering/stackbelay/internal/jobs"
+	"github.com/bit-engineering/stackbelay/internal/stacks"
+	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
 // ComposeValidator checks an edited compose file without changing the

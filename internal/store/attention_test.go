@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MB512/stackbelay/internal/jobs"
+	"github.com/bit-engineering/stackbelay/internal/jobs"
 )
 
 func TestAttentionFacts(t *testing.T) {

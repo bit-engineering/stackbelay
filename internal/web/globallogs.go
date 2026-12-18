@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/MB512/stackbelay/internal/auth"
-	"github.com/MB512/stackbelay/internal/stacks"
-	"github.com/MB512/stackbelay/internal/store"
+	"github.com/bit-engineering/stackbelay/internal/auth"
+	"github.com/bit-engineering/stackbelay/internal/stacks"
+	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
 // The global log view (issue #21) follows the container logs of several

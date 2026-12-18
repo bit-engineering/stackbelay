@@ -40,7 +40,7 @@ Restart must ALWAYS happen (defer), even on failure. See `docs/architecture.md`.
 
 ## Tech decisions (do not change without discussion)
 
-- Go 1.26+ (required by `modernc.org/sqlite`), module `github.com/MB512/stackbelay`
+- Go 1.26+ (required by `modernc.org/sqlite`), module `github.com/bit-engineering/stackbelay`
 - Router: `go-chi/chi`; templates: `html/template`; UI: HTMX
 - DB: SQLite via `modernc.org/sqlite` (pure Go, no CGO), embedded SQL migrations
 - Scheduler: `robfig/cron/v3`
@@ -131,7 +131,7 @@ Run `go vet` and `go test ./... -race` before every commit.
 ## Planning and decisions
 
 Plans, features, bugs and discussions about architecture live in
-[GitHub issues](https://github.com/MB512/stackbelay/issues), not in the repo.
+[GitHub issues](https://github.com/bit-engineering/stackbelay/issues), not in the repo.
 Repo files (code, `docs/`, README) describe the current state only: no
 milestones, TODO lists, "planned"/"open" sections or roadmaps. Design
 decisions are recorded in `docs/` as the outcome of the issue discussion
@@ -155,4 +155,4 @@ restic reports that no repository exists at the location (restic refuses to
 init over an existing one); it lets admins start e.g. a new repository per
 year to keep repositories small. Pruning is done by the repository owner on
 the server side, e.g. with the companion project
-[BelayPoint](https://github.com/MB512/belaypoint) (rest-server manager).
+[BelayPoint](https://github.com/bit-engineering/belaypoint) (rest-server manager).

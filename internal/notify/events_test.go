@@ -3,8 +3,8 @@ package notify
 import (
 	"testing"
 
-	"github.com/MB512/stackbelay/internal/jobs"
-	"github.com/MB512/stackbelay/internal/store"
+	"github.com/bit-engineering/stackbelay/internal/jobs"
+	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
 func TestClassify(t *testing.T) {

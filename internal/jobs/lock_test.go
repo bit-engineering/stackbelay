@@ -6,7 +6,7 @@ import (
 	"os/exec"
 	"testing"
 
-	"github.com/MB512/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/restic"
 )
 
 // lockedErr is restic's error for a repository locked by another process

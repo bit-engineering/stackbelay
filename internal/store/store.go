@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/MB512/stackbelay/internal/secrets"
+	"github.com/bit-engineering/stackbelay/internal/secrets"
 
 	// Registers the pure-Go "sqlite" driver with database/sql. A blank
 	// import runs only the package's registration, similar to referencing an

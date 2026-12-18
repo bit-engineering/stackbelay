@@ -1,4 +1,4 @@
-module github.com/MB512/stackbelay
+module github.com/bit-engineering/stackbelay
 
 go 1.26.0
 

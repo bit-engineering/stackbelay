@@ -8,8 +8,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/MB512/stackbelay/internal/jobs"
-	"github.com/MB512/stackbelay/internal/store"
+	"github.com/bit-engineering/stackbelay/internal/jobs"
+	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
 // fakeReloader counts scheduler reloads.

@@ -14,14 +14,14 @@ You need a Linux host with Docker Engine and the Compose plugin, a TLS
 reverse proxy and a restic repository: a
 [rest-server](https://github.com/restic/rest-server) (recommended, in
 append-only mode, managed e.g. with
-[BelayPoint](https://github.com/MB512/belaypoint)) or S3.
+[BelayPoint](https://github.com/bit-engineering/belaypoint)) or S3.
 
 `/home/docker/stackbelay/compose.yml`:
 
 ```yaml
 services:
   stackbelay:
-    image: ghcr.io/mb512/stackbelay:0.1
+    image: ghcr.io/bit-engineering/stackbelay:0.1
     restart: unless-stopped
     environment:
       STACKS_ROOT: /home/docker
@@ -78,14 +78,14 @@ already trust until it has proven itself on your hosts.
 [Changelog](CHANGELOG.md)
 
 Planned features, bugs and design discussions:
-[GitHub issues](https://github.com/MB512/stackbelay/issues).
+[GitHub issues](https://github.com/bit-engineering/stackbelay/issues).
 
 ## Related projects
 
 - [restic](https://restic.net): the backup program StackBelay drives
 - [rest-server](https://github.com/restic/rest-server): restic's HTTP
   server, with append-only mode
-- [BelayPoint](https://github.com/MB512/belaypoint): manages a
+- [BelayPoint](https://github.com/bit-engineering/belaypoint): manages a
   rest-server (users, `forget`, `prune`, `check`), the server-side half
   of StackBelay's backups
 

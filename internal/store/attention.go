@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/MB512/stackbelay/internal/jobs"
+	"github.com/bit-engineering/stackbelay/internal/jobs"
 )
 
 // Facts of the overview's attention block (issue #52).

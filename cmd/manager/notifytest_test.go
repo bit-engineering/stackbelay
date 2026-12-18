@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/MB512/stackbelay/internal/notify"
+	"github.com/bit-engineering/stackbelay/internal/notify"
 )
 
 type fakeSender struct {

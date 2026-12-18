@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/MB512/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/restic"
 )
 
 // CachedSnapshot is a snapshot from the cache.

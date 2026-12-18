@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/MB512/stackbelay/internal/docker"
+	"github.com/bit-engineering/stackbelay/internal/docker"
 )
 
 const newCompose = "services:\n  app:\n    image: nginx:1.27\n"

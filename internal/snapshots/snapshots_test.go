@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MB512/stackbelay/internal/restic"
-	"github.com/MB512/stackbelay/internal/secrets"
-	"github.com/MB512/stackbelay/internal/store"
+	"github.com/bit-engineering/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/secrets"
+	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
 // fakeRestic implements restic.Runner. Embedding the interface satisfies all

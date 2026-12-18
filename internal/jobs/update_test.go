@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/MB512/stackbelay/internal/docker"
+	"github.com/bit-engineering/stackbelay/internal/docker"
 )
 
 func TestUpdate(t *testing.T) {

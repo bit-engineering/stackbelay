@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MB512/stackbelay/internal/docker"
-	"github.com/MB512/stackbelay/internal/restic"
-	"github.com/MB512/stackbelay/internal/stacks"
+	"github.com/bit-engineering/stackbelay/internal/docker"
+	"github.com/bit-engineering/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/stacks"
 )
 
 var fixedNow = time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC)

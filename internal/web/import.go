@@ -18,10 +18,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/MB512/stackbelay/internal/auth"
-	"github.com/MB512/stackbelay/internal/restic"
-	"github.com/MB512/stackbelay/internal/stacks"
-	"github.com/MB512/stackbelay/internal/store"
+	"github.com/bit-engineering/stackbelay/internal/auth"
+	"github.com/bit-engineering/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/stacks"
+	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
 // Import stack (issue #1, admin): create the record of a stack that is not

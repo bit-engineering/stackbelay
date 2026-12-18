@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/MB512/stackbelay/internal/store"
+	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
 // Store is what the notifier needs from the database (*store.Store).

@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MB512/stackbelay/internal/docker"
-	"github.com/MB512/stackbelay/internal/jobs"
-	"github.com/MB512/stackbelay/internal/store"
+	"github.com/bit-engineering/stackbelay/internal/docker"
+	"github.com/bit-engineering/stackbelay/internal/jobs"
+	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
 // fakeLister answers the cleanup preview; it has no removal methods, like

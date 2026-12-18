@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/MB512/stackbelay/internal/stacks"
+	"github.com/bit-engineering/stackbelay/internal/stacks"
 )
 
 // importEnv is restoreEnv with a snapshot from another host and an empty

@@ -55,4 +55,4 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/MB512/stackbelay
+        - github.com/bit-engineering/stackbelay

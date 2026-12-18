@@ -6,8 +6,8 @@ import (
 	"io"
 	"time"
 
-	"github.com/MB512/stackbelay/internal/config"
-	"github.com/MB512/stackbelay/internal/notify"
+	"github.com/bit-engineering/stackbelay/internal/config"
+	"github.com/bit-engineering/stackbelay/internal/notify"
 )
 
 // notifyTest implements "manager notify-test" (issue #56): it sends a test

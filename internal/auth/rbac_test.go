@@ -3,7 +3,7 @@ package auth
 import (
 	"testing"
 
-	"github.com/MB512/stackbelay/internal/store"
+	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
 func TestAllowed(t *testing.T) {

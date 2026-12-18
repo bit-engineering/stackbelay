@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MB512/stackbelay/internal/docker"
+	"github.com/bit-engineering/stackbelay/internal/docker"
 )
 
 // fakeGate records Acquire in the call list and returns err.

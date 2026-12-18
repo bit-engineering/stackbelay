@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MB512/stackbelay/internal/dispatch"
-	"github.com/MB512/stackbelay/internal/jobs"
-	"github.com/MB512/stackbelay/internal/restic"
-	"github.com/MB512/stackbelay/internal/stacks"
-	"github.com/MB512/stackbelay/internal/store"
+	"github.com/bit-engineering/stackbelay/internal/dispatch"
+	"github.com/bit-engineering/stackbelay/internal/jobs"
+	"github.com/bit-engineering/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/stacks"
+	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
 // fakeQueue stores jobs like the dispatcher but never runs them.

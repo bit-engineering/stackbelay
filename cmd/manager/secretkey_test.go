@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/MB512/stackbelay/internal/config"
-	"github.com/MB512/stackbelay/internal/secrets"
-	"github.com/MB512/stackbelay/internal/store"
+	"github.com/bit-engineering/stackbelay/internal/config"
+	"github.com/bit-engineering/stackbelay/internal/secrets"
+	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
 // openOnce opens and closes the store like a manager start and stop.

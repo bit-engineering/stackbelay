@@ -35,7 +35,7 @@ StackBelay never runs `forget`, `prune` or anything else that deletes
 snapshots, so it works unchanged with an append-only server. The other
 side of that: **retention has to happen on the server**, with a separate
 access the clients do not have. Otherwise the repositories only grow.
-[BelayPoint](https://github.com/MB512/belaypoint) does exactly that: it
+[BelayPoint](https://github.com/bit-engineering/belaypoint) does exactly that: it
 runs next to the rest-server, works on the repository files directly and
 runs `forget`, `prune` and `check` on a schedule.
 

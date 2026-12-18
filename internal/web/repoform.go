@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/MB512/stackbelay/internal/restic"
-	"github.com/MB512/stackbelay/internal/store"
+	"github.com/bit-engineering/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
 // The repository form (issue #45): one section per backend type, the

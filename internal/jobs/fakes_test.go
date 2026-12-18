@@ -10,8 +10,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/MB512/stackbelay/internal/docker"
-	"github.com/MB512/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/docker"
+	"github.com/bit-engineering/stackbelay/internal/restic"
 )
 
 var errBoom = errors.New("boom")
