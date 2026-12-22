@@ -40,6 +40,9 @@ func TestFileLogPiper(t *testing.T) {
 		lines: []docker.LogLine{
 			{Container: "app-1", Text: "2026-01-01T00:00:00Z starting"},
 			{Container: "app-1", Text: "2026-01-01T00:00:01Z ready"},
+			// A line with its compose timestamp (--timestamps): the
+			// piper writes it back so the job page can show it.
+			{Container: "app-1", Time: time.Date(2026, 1, 1, 0, 0, 2, 0, time.UTC), Text: "with time"},
 			{Container: "", Text: "compose message"},
 		},
 	}
@@ -63,6 +66,7 @@ func TestFileLogPiper(t *testing.T) {
 	got := string(data)
 	want := "app-1 | 2026-01-01T00:00:00Z starting\n" +
 		"app-1 | 2026-01-01T00:00:01Z ready\n" +
+		"app-1 | 2026-01-01T00:00:02Z with time\n" +
 		"compose message\n"
 	if got != want {
 		t.Errorf("log file content:\n got: %q\nwant: %q", got, want)

@@ -6,9 +6,3 @@
 <script src="{{asset "stacklog.js"}}" defer></script>
 {{- end}}
 {{end}}
-
-{{- /* One container log line; also sent as a "line" event of the stream
-       (also of the global log view). Dot is a containerLogLine. */}}
-{{define "container-log-line" -}}
-<div class="line" data-c="{{.Key}}"{{with .ID}} data-t="{{.}}"{{end}}>{{with .Time}}<span class="ts">{{.}}</span> {{end}}{{with .Key}}<span class="ctr">{{.}}</span> {{else}}{{with .Stack}}<span class="ctr">{{.}}</span> {{end}}{{end}}{{.Text}}{{if .Cut}} <span class="attrs">[line cut]</span>{{end}}</div>
-{{- end}}

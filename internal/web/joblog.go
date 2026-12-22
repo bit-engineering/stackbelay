@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bit-engineering/stackbelay/internal/docker"
 	"github.com/bit-engineering/stackbelay/internal/jobs"
 	"github.com/bit-engineering/stackbelay/internal/store"
 )
@@ -128,6 +129,41 @@ func parseLogLine(line string, loc *time.Location) logLine {
 	}
 	l.Attrs = strings.Join(attrs, " ")
 	return l
+}
+
+// maxContainerLogBytes is how much of the end of a job's captured
+// container log the job page shows.
+const maxContainerLogBytes = 256 << 10
+
+// readContainerLogs parses the container logs captured during a job
+// (container-logs.txt, issue #61) into lines like the live log view:
+// every line is "container | [<time> ]text" (docker.ParseLogLine), the
+// text rendered with its ANSI colors as spans (ansiHTML). Only the last
+// maxContainerLogBytes are read; when the file was cut, the first,
+// partial line is skipped. names lists the containers in the order they
+// first appear (the filter checkboxes of the job page).
+func readContainerLogs(path string, loc *time.Location) (lines []containerLogLine, names []string, cut bool, err error) {
+	b, err := os.ReadFile(path) //nolint:gosec // G304: path is built from a validated job id
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if len(b) > maxContainerLogBytes {
+		b = b[len(b)-maxContainerLogBytes:]
+		cut = true
+	}
+	seen := map[string]bool{}
+	for i, line := range strings.Split(string(b), "\n") {
+		if line == "" || (i == 0 && cut) { // trailing newline; partial first line
+			continue
+		}
+		l := docker.ParseLogLine(line)
+		lines = append(lines, newContainerLogLine("", l, loc))
+		if l.Container != "" && !seen[l.Container] {
+			seen[l.Container] = true
+			names = append(names, l.Container)
+		}
+	}
+	return lines, names, cut, nil
 }
 
 // sseWriter writes Server-Sent Events. Each event is flushed at once.

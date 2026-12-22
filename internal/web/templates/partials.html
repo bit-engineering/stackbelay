@@ -130,6 +130,13 @@
 </section>
 {{- end}}
 
+{{- /* One container log line; also sent as a "line" event of the live
+       stream (stack log view, global log view) and used for the captured
+       container logs of a job page. Dot is a containerLogLine. */}}
+{{define "container-log-line" -}}
+<div class="line" data-c="{{.Key}}"{{with .ID}} data-t="{{.}}"{{end}}>{{with .Time}}<span class="ts">{{.}}</span> {{end}}{{with .Key}}<span class="ctr">{{.}}</span> {{else}}{{with .Stack}}<span class="ctr">{{.}}</span> {{end}}{{end}}{{.Text}}{{if .Cut}} <span class="attrs">[line cut]</span>{{end}}</div>
+{{- end}}
+
 {{- /* The fields of a repository form (admin Repositories tab, import;
        issue #45). Dot is a repoForm; it never holds a secret value: stored
        secrets show as a placeholder, an empty field keeps them. Without

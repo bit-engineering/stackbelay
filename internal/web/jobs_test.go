@@ -267,6 +267,77 @@ not json
 	}
 }
 
+// The container logs captured during a job (issue #61) are rendered like
+// the live log view: one div per line with the container as data-c, the
+// timestamp, ANSI colors as spans, and the filter controls.
+func TestJobContainerLogs(t *testing.T) {
+	e, alice, _ := setupJobsEnv(t)
+	token := csrfOf(e, alice, "/stacks/web")
+	r := e.do(alice, http.MethodPost, "/stacks/web/backup", url.Values{"csrf_token": {token}}, nil)
+	id := strings.TrimPrefix(r.location, jobLocation)
+	dir := filepath.Join(e.server.JobsDir, id)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// New format (with the compose timestamp), old format (without),
+	// ANSI colors, a compose message without a container, HTML escaping.
+	log := "frontend-1 | 2026-11-14T10:00:01.5Z \x1b[32mstarted\x1b[0m\n" +
+		"db-1 | 2026-11-14T10:00:02Z ready\n" +
+		"old-1 | without timestamp\n" +
+		"web-1 exited with code 0\n" +
+		"frontend-1 | 2026-11-14T10:00:03Z <script>alert(1)</script>\n"
+	if err := os.WriteFile(filepath.Join(dir, jobs.ContainerLogsFile), []byte(log), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r = e.do(alice, http.MethodGet, "/jobs/"+id, nil, nil)
+	if r.status != http.StatusOK {
+		t.Fatalf("job page: %d\n%s", r.status, r.body)
+	}
+	for _, want := range []string{
+		`id="job-container-log"`,
+		`data-c="frontend-1"`, `data-c="db-1"`, `data-c="old-1"`,
+		`<span class="ctr">frontend-1</span>`,
+		`value="frontend-1"`, `value="db-1"`, `value="old-1"`, // filter checkboxes
+		`<span class="an af2">started</span>`, // ANSI green as a span
+		"2026-11-14 10:00:01",                 // timestamp in the manager's zone (UTC here)
+		"without timestamp",                   // old format without a timestamp
+		"web-1 exited with code 0",            // compose's own message
+		"&lt;script&gt;",
+	} {
+		if !strings.Contains(r.body, want) {
+			t.Errorf("job page lacks %q", want)
+		}
+	}
+	if strings.Contains(r.body, "<script>alert") || strings.Contains(r.body, "\x1b[32m") {
+		t.Fatal("container log is not escaped/cleaned")
+	}
+}
+
+func TestReadContainerLogs(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "container-logs.txt")
+	line := "app-1 | 2026-11-14T10:00:00Z " + strings.Repeat("x", 100) + "\n"
+	content := strings.Repeat(line, maxContainerLogBytes/len(line)+10)
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lines, names, cut, err := readContainerLogs(p, time.UTC)
+	if err != nil || !cut {
+		t.Fatalf("cut=%v err=%v", cut, err)
+	}
+	if len(lines) == 0 {
+		t.Fatal("no lines")
+	}
+	// The partial first line is skipped: every line kept is complete.
+	for _, l := range lines {
+		if l.Container != "app-1" || l.Time == "" {
+			t.Fatalf("unexpected line: %+v", l)
+		}
+	}
+	if len(names) != 1 || names[0] != "app-1" {
+		t.Fatalf("names=%v", names)
+	}
+}
+
 func TestReadLogTail(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "log.txt")
 	line := `{"time":"2026-11-14T10:00:00Z","level":"INFO","msg":"` + strings.Repeat("x", 100) + `"}` + "\n"

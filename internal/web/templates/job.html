@@ -14,11 +14,27 @@
   <p class="hint" id="job-log-empty">{{if .LogDeleted}}The log was deleted: jobs keep their log for {{.RetentionDays}} days (<code>STACKBELAY_JOB_LOG_RETENTION</code>).{{else if .Job.State.Final}}No log.{{else}}The log appears when the worker starts.{{end}}</p>
   {{- end}}
 
-  {{- /* Container logs captured during the job (issue #61). */}}
-  {{- with .ContainerLogs}}
+  {{- /* Container logs captured during the job (issue #61), rendered like
+         the live log view: one div per line, ANSI colors, filterable by
+         container and text (static/joblog.js). */}}
+  {{- if .ContainerLogs}}
   <h2>Container logs</h2>
-  <p class="hint">Live output of the stack's containers during the job (last 256 KiB).</p>
-  <div class="log" role="log">{{.}}</div>
+  <p class="hint">Output of the stack's containers during the job (last 256 KiB).{{if .ContainerLogCut}} Only the end is shown.{{end}}</p>
+  <fieldset class="containers" id="job-container-filters">
+    <legend>Containers</legend>
+    {{- range .ContainerLogNames}}
+    <label class="check"><input type="checkbox" value="{{.}}" checked> {{.}}</label>
+    {{- end}}
+    <span class="actions">
+      <button type="button" class="secondary" id="job-container-show-all">Show all</button>
+      <button type="button" class="secondary" id="job-container-hide-all">Hide all</button>
+    </span>
+  </fieldset>
+  <div class="log-controls">
+    <label class="check"><input type="checkbox" id="job-container-wrap" checked> Wrap lines</label>
+    <label class="check" title="Show the colors applications write into their output (ANSI escape sequences)"><input type="checkbox" id="job-container-colors" checked> Colors</label>
+  </div>
+  <div class="log" id="job-container-log" role="log">{{range .ContainerLogs}}{{template "container-log-line" .}}{{end}}</div>
   {{- end}}
 </div>
 <script src="{{asset "joblog.js"}}" defer></script>

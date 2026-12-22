@@ -79,10 +79,16 @@ func (p *FileLogPiper) run(ctx context.Context, dir string) {
 
 	for ctx.Err() == nil {
 		err := p.Docker.FollowLogs(ctx, dir, 20, time.Time{}, func(line docker.LogLine) error {
-			// Write the raw compose log line: "container | text".
+			// Write the compose log line as "docker compose logs
+			// --timestamps" prints it: "container | <time> text", so the
+			// job page can parse it like the live view (docker.ParseLogLine).
 			// Lines without a container (compose's own messages) are
 			// written as-is.
 			if line.Container != "" {
+				if !line.Time.IsZero() {
+					_, err := fmt.Fprintf(f, "%s | %s %s\n", line.Container, line.Time.UTC().Format(time.RFC3339Nano), line.Text)
+					return err
+				}
 				_, err := fmt.Fprintf(f, "%s | %s\n", line.Container, line.Text)
 				return err
 			}
