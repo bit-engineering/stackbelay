@@ -4,8 +4,8 @@
 // Follows the stream in data-events (Server-Sent Events). "line" events
 // carry one server-rendered, escaped line with data-c = container name
 // (global view: "<stack>/<container>") and the line's time as event id and
-// data-t; lines are inserted in time order. The container checkboxes show
-// or hide lines in the browser only. When the stream ends ("end",
+// data-t; lines are inserted in time order. The container checkboxes and
+// the text filter show or hide lines in the browser only. When the stream ends ("end",
 // "failed", or the connection was lost) the script reconnects with
 // ?since=<last id> and backoff, so lines are not repeated. Plain script,
 // no build step.
@@ -22,6 +22,7 @@
 	var boxes = document.getElementById("log-containers");
 	var maxLines = 5000;
 	var hidden = {}; // container name -> true while its checkbox is off
+	var filterText = ""; // lower-cased text filter; "" shows every line
 	var since = "";
 	var delay = 1000;
 	var source = null;
@@ -31,7 +32,8 @@
 	}
 
 	function applyFilter(line) {
-		line.hidden = hidden[line.getAttribute("data-c")] === true;
+		line.hidden = hidden[line.getAttribute("data-c")] === true ||
+			(filterText !== "" && line.textContent.toLowerCase().indexOf(filterText) === -1);
 	}
 
 	function setShown(name, shown) {
@@ -151,6 +153,23 @@
 	} catch (e) { /* default: colors */ }
 	colorsBox.addEventListener("change", function () { setColors(colorsBox.checked); });
 
+	// Text filter: hides every line whose text does not contain the
+	// filter (case-insensitive), combined with the container checkboxes.
+	// New lines are filtered as they arrive (applyFilter). Debounced so
+	// typing does not re-scan all lines on every keystroke.
+	var filterInput = document.getElementById("log-filter");
+	var filterTimer = null;
+	filterInput.addEventListener("input", function () {
+		window.clearTimeout(filterTimer);
+		filterTimer = window.setTimeout(function () {
+			filterText = filterInput.value.trim().toLowerCase();
+			var lines = log.children;
+			for (var i = 0; i < lines.length; i++) {
+				applyFilter(lines[i]);
+			}
+		}, 150);
+	});
+
 	// Full screen inside the browser window (not the browser's own full
 	// screen mode): the frame covers the page and shows only the log and a
 	// bar with the container filter and the exit button. The filter element
@@ -160,12 +179,15 @@
 	var enter = document.getElementById("log-fullscreen");
 	var exit = document.getElementById("log-exit-fullscreen");
 	var boxesHome = boxes.nextElementSibling; // the filter goes back before it
+	var filterHome = filterInput.nextElementSibling; // same for the text filter
 	function setFullscreen(on) {
 		keepBottom(function () {
 			if (on) {
 				bar.insertBefore(boxes, exit);
+				bar.insertBefore(filterInput, boxes);
 			} else {
 				boxesHome.parentNode.insertBefore(boxes, boxesHome);
+				filterHome.parentNode.insertBefore(filterInput, filterHome);
 			}
 			frame.classList.toggle("fullscreen", on);
 			document.body.classList.toggle("log-fullscreen", on);

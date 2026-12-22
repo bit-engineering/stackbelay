@@ -112,6 +112,7 @@
   <p class="hint">Live output of <code>docker compose logs</code>: the last {{.Tail}} lines of every container, then new lines as they come.
     Times are in {{timeZone}}. <span id="stack-log-live" aria-live="polite"></span></p>
   <div class="log-controls">
+    <input type="search" id="log-filter" placeholder="Filter text…" aria-label="Filter logs by text">
     <label class="check"><input type="checkbox" id="log-wrap" checked> Wrap lines</label>
     <label class="check" title="Show the colors applications write into their output (ANSI escape sequences)"><input type="checkbox" id="log-colors" checked> Colors</label>
     <button type="button" class="secondary" id="log-fullscreen">Full screen</button>

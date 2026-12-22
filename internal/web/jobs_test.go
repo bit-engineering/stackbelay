@@ -295,6 +295,7 @@ func TestJobContainerLogs(t *testing.T) {
 	}
 	for _, want := range []string{
 		`id="job-container-log"`,
+		`id="job-container-filter"`,
 		`data-c="frontend-1"`, `data-c="db-1"`, `data-c="old-1"`,
 		`<span class="ctr">frontend-1</span>`,
 		`value="frontend-1"`, `value="db-1"`, `value="old-1"`, // filter checkboxes

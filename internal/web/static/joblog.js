@@ -109,10 +109,11 @@
 
 // Container logs captured during the job (templates/job.html, issue #61):
 // static lines, one div per line with data-c = container name. The
-// container checkboxes, line wrapping and the ANSI colors work like in
-// the live log view (stacklog.js); the wrap/colors choice is remembered
-// under the same localStorage keys, so both views behave the same. This
-// runs for final jobs too, independent of the live stream above.
+// container checkboxes, the text filter, line wrapping and the ANSI
+// colors work like in the live log view (stacklog.js); the wrap/colors
+// choice is remembered under the same localStorage keys, so both views
+// behave the same. This runs for final jobs too, independent of the live
+// stream above.
 (function () {
 	"use strict";
 
@@ -122,9 +123,11 @@
 	}
 	var boxes = document.getElementById("job-container-filters");
 	var hidden = {}; // container name -> true while its checkbox is off
+	var filterText = ""; // lower-cased text filter; "" shows every line
 
 	function applyFilter(line) {
-		line.hidden = hidden[line.getAttribute("data-c")] === true;
+		line.hidden = hidden[line.getAttribute("data-c")] === true ||
+			(filterText !== "" && line.textContent.toLowerCase().indexOf(filterText) === -1);
 	}
 
 	function setShown(name, shown) {
@@ -192,6 +195,22 @@
 	}
 	document.getElementById("job-container-show-all").addEventListener("click", function () { setAll(true); });
 	document.getElementById("job-container-hide-all").addEventListener("click", function () { setAll(false); });
+
+	// Text filter: hides every line whose text does not contain the
+	// filter (case-insensitive), combined with the container checkboxes.
+	// Debounced so typing does not re-scan all lines on every keystroke.
+	var filterInput = document.getElementById("job-container-filter");
+	var filterTimer = null;
+	filterInput.addEventListener("input", function () {
+		window.clearTimeout(filterTimer);
+		filterTimer = window.setTimeout(function () {
+			filterText = filterInput.value.trim().toLowerCase();
+			var lines = log.children;
+			for (var i = 0; i < lines.length; i++) {
+				applyFilter(lines[i]);
+			}
+		}, 150);
+	});
 
 	// Line wrapping. The choice is remembered in this browser only,
 	// under the same key as the live log view; storage may be
