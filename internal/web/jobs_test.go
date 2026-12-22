@@ -296,6 +296,7 @@ func TestJobContainerLogs(t *testing.T) {
 	for _, want := range []string{
 		`id="job-container-log"`,
 		`id="job-container-filter"`,
+		`href="/jobs/` + id + `/container-logs"`, // download link of the raw log (issue #66)
 		`data-c="frontend-1"`, `data-c="db-1"`, `data-c="old-1"`,
 		`<span class="ctr">frontend-1</span>`,
 		`value="frontend-1"`, `value="db-1"`, `value="old-1"`, // filter checkboxes
@@ -312,6 +313,47 @@ func TestJobContainerLogs(t *testing.T) {
 	if strings.Contains(r.body, "<script>alert") || strings.Contains(r.body, "\x1b[32m") {
 		t.Fatal("container log is not escaped/cleaned")
 	}
+}
+
+// The raw container log of a job is downloadable (issue #66): same
+// permission as the job page, the whole file as a plain-text attachment.
+func TestJobContainerLogsDownload(t *testing.T) {
+	e, alice, _ := setupJobsEnv(t)
+	token := csrfOf(e, alice, "/stacks/web")
+	r := e.do(alice, http.MethodPost, "/stacks/web/backup", url.Values{"csrf_token": {token}}, nil)
+	id := strings.TrimPrefix(r.location, jobLocation)
+	dir := filepath.Join(e.server.JobsDir, id)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	raw := "frontend-1 | 2026-11-14T10:00:01.5Z \x1b[32mstarted\x1b[0m\nsecond line\n"
+	if err := os.WriteFile(filepath.Join(dir, jobs.ContainerLogsFile), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	r = e.do(alice, http.MethodGet, "/jobs/"+id+"/container-logs", nil, nil)
+	if r.status != http.StatusOK {
+		t.Fatalf("download: %d\n%s", r.status, r.body)
+	}
+	if ct := r.header.Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
+		t.Errorf("Content-Type: %q", ct)
+	}
+	if cd := r.header.Get("Content-Disposition"); !strings.Contains(cd, "attachment") || !strings.Contains(cd, id) {
+		t.Errorf("Content-Disposition: %q", cd)
+	}
+	if r.body != raw {
+		t.Errorf("body:\n got: %q\nwant: %q", r.body, raw)
+	}
+
+	// A job without a captured log: 404.
+	r = e.do(alice, http.MethodPost, "/stacks/web/backup", url.Values{"csrf_token": {token}}, nil)
+	other := strings.TrimPrefix(r.location, jobLocation)
+	expect(t, e.do(alice, http.MethodGet, "/jobs/"+other+"/container-logs", nil, nil), http.StatusNotFound, "")
+
+	// Unknown job and no view permission: 404 like the job page.
+	expect(t, e.do(alice, http.MethodGet, "/jobs/01AAAAAAAAAAAAAAAAAAAAAAAA/container-logs", nil, nil), http.StatusNotFound, "")
+	carol, _ := e.createUser("carol")
+	expect(t, e.do(carol, http.MethodGet, "/jobs/"+id+"/container-logs", nil, nil), http.StatusNotFound, "")
 }
 
 func TestReadContainerLogs(t *testing.T) {

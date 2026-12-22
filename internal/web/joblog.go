@@ -51,6 +51,40 @@ func (s *Server) containerLogsPath(jobID string) string {
 	return filepath.Join(s.JobsDir, jobID, jobs.ContainerLogsFile) // jobID is validated (ValidJobID)
 }
 
+// jobContainerLogsDownload serves the raw container log captured during a
+// job (container-logs.txt, issue #61) as a download (issue #66). Same
+// permission as the job page (loadJob). The whole file is streamed, not
+// just the tail the page shows; ServeContent also answers Range requests.
+func (s *Server) jobContainerLogsDownload(w http.ResponseWriter, r *http.Request) {
+	j, _, ok := s.loadJob(w, r)
+	if !ok {
+		return
+	}
+	if s.JobsDir == "" {
+		s.renderError(w, r, http.StatusNotFound, "No container log.")
+		return
+	}
+	f, err := os.Open(s.containerLogsPath(j.ID)) //nolint:gosec // G304: path is built from a validated job id
+	if errors.Is(err, os.ErrNotExist) {
+		s.renderError(w, r, http.StatusNotFound, "No container log.")
+		return
+	}
+	if err != nil {
+		s.internalError(w, r, "opening container log", err)
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		s.internalError(w, r, "stating container log", err)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/plain; charset=utf-8")
+	h.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-container-logs.txt"`, j.ID))
+	http.ServeContent(w, r, "container-logs.txt", st.ModTime(), f)
+}
+
 // readLogTail reads the end of a job log for the page. next is the byte
 // offset after the last complete line; the live stream continues there.
 // Times are shown in loc.

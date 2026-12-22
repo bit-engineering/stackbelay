@@ -19,7 +19,8 @@
          container and text (static/joblog.js). */}}
   {{- if .ContainerLogs}}
   <h2>Container logs</h2>
-  <p class="hint">Output of the stack's containers during the job (last 256 KiB).{{if .ContainerLogCut}} Only the end is shown.{{end}}</p>
+  <p class="hint">Output of the stack's containers during the job (last 256 KiB).{{if .ContainerLogCut}} Only the end is shown.{{end}}
+    <a href="/jobs/{{.Job.ID}}/container-logs">Download the raw log</a> (the whole file).</p>
   <fieldset class="containers" id="job-container-filters">
     <legend>Containers</legend>
     {{- range .ContainerLogNames}}

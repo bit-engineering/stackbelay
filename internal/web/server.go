@@ -218,6 +218,7 @@ func (s *Server) Handler() (http.Handler, error) {
 			r.Get("/logs/events", s.globalLogEvents)
 			r.Get("/jobs/{id}", s.jobDetail)
 			r.Get("/jobs/{id}/events", s.jobEvents)
+			r.Get("/jobs/{id}/container-logs", s.jobContainerLogsDownload)
 			r.Post("/jobs/{id}/cancel", s.cancelJob)
 
 			// Admin only.
