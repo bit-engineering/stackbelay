@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -69,6 +70,28 @@ func (s *Server) cookieName() string {
 // guard against misconfiguration.
 func isHTTPS(r *http.Request) bool {
 	return r.TLS != nil || proxySSL(r) || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
+// clientIP extracts the client IP address from r.RemoteAddr (which is
+// "IP:port"). With trusted PROXY protocol (issue #62) this is the real
+// client address; otherwise it is the direct peer (or the reverse proxy).
+// Returns "" if the address cannot be parsed.
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr // may be a bare IP without port
+	}
+	return host
+}
+
+// limiterKey builds the rate limiter key from username and client IP
+// (issue #63). Keying on both prevents an attacker from locking out a
+// specific account by spamming failed logins with that username from a
+// different IP: the legitimate user's IP is unaffected. Without trusted
+// PROXY protocol all clients share the proxy's IP, which degrades to the
+// old per-username behavior.
+func limiterKey(username string, r *http.Request) string {
+	return strings.ToLower(username) + "|" + clientIP(r)
 }
 
 // loadSession attaches the session and user to the request context if the
@@ -202,7 +225,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	key := strings.ToLower(username)
+	key := limiterKey(username, r)
 	if ok, wait := s.Limiter.Allow(key); !ok {
 		s.Logger.Warn("login blocked by rate limit", "username", username)
 		fail(http.StatusTooManyRequests, fmt.Sprintf("Too many failed attempts. Try again in %s.", wait.Round(time.Second)))
@@ -296,7 +319,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, status, "password.html", pageData{Title: "Change password", Error: msg})
 	}
 
-	key := strings.ToLower(a.User.Username)
+	key := limiterKey(a.User.Username, r)
 	if ok, wait := s.Limiter.Allow(key); !ok {
 		fail(http.StatusTooManyRequests, fmt.Sprintf("Too many failed attempts. Try again in %s.", wait.Round(time.Second)))
 		return

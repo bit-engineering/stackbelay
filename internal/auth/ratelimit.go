@@ -5,14 +5,15 @@ import (
 	"time"
 )
 
-// LoginLimiter slows down password guessing per key (the username): after
-// a number of free failures, each further failure locks the key for an
-// exponentially growing time, capped at a maximum. A successful login
-// resets the key.
+// LoginLimiter slows down password guessing per key: after a number of
+// free failures, each further failure locks the key for an exponentially
+// growing time, capped at a maximum. A successful login resets the key.
 //
-// Limiting per username (not per client IP) is deliberate: behind a
-// reverse proxy all clients share one IP, and an IP limit would let one
-// attacker lock out everyone. The state is in memory and resets on restart.
+// The key is "username|client-ip" (issue #63): an attacker spamming failed
+// logins for a specific username from their own IP only locks out their own
+// IP, not the legitimate user. Without trusted PROXY protocol (issue #62)
+// all clients share the reverse proxy's IP, which degrades to per-username
+// limiting. The state is in memory and resets on restart.
 type LoginLimiter struct {
 	FreeFailures int           // failures before locking starts (default 5)
 	BaseDelay    time.Duration // first lock duration (default 1s)

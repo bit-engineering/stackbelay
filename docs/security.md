@@ -115,9 +115,13 @@ attackers reaching the UI, a leaked database file.
    `STACKBELAY_SESSION_TTL`; the Status tab's automatic refresh does not
    extend it); a new session id on every login; logout and
    password change end sessions (password change: all other sessions).
-   Login rate limiting per username: 5 free failures, then exponential
-   lockout up to 15 minutes (in memory). Unknown usernames cost the same
-   time as wrong passwords. Login is refused over plain HTTP (no TLS and no
+   Login rate limiting per username+client-IP (issue #63): 5 free failures,
+   then exponential lockout up to 15 minutes (in memory). An attacker
+   spamming failed logins for a username from their own IP only locks out
+   their own IP, not the legitimate user. Without trusted PROXY protocol
+   (issue #62) all clients share the proxy's IP, degrading to per-username
+   limiting. Unknown usernames cost the same time as wrong passwords. Login
+   is refused over plain HTTP (no TLS, no trusted PROXY SSL TLV, and no
    `X-Forwarded-Proto: https`) unless `STACKBELAY_ALLOW_INSECURE_HTTP=true`.
    Passwords: 12 to 256 characters.
    **Initial admin:** without an active admin, user `admin` is created with
