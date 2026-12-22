@@ -49,7 +49,7 @@ func proxyProto(next http.Handler) http.Handler {
 						if tlv.Type == proxyproto.PP2_TYPE_SSL && len(tlv.Value) > 0 {
 							// First byte of the SSL TLV value is the client
 							// SSL field; bit 0 (PP2_CLIENT_SSL) means the
-								// client connected to the proxy over SSL/TLS.
+							// client connected to the proxy over SSL/TLS.
 							if tlv.Value[0]&0x01 != 0 {
 								ctx := context.WithValue(r.Context(), proxySSLKey{}, true)
 								r = r.WithContext(ctx)

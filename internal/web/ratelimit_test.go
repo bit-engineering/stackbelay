@@ -22,7 +22,7 @@ func TestClientIP(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := httptest.NewRequest("GET", "/", nil)
+			r := httptest.NewRequestWithContext(t.Context(), "GET", "/", nil)
 			r.RemoteAddr = tt.remoteAddr
 			if got := clientIP(r); got != tt.want {
 				t.Errorf("clientIP() = %q, want %q", got, tt.want)
@@ -68,7 +68,7 @@ func TestLimiterKey(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := httptest.NewRequest("POST", "/login", nil)
+			r := httptest.NewRequestWithContext(t.Context(), "POST", "/login", nil)
 			r.RemoteAddr = tt.remoteAddr
 			if got := limiterKey(tt.username, r); got != tt.want {
 				t.Errorf("limiterKey() = %q, want %q", got, tt.want)
@@ -83,9 +83,9 @@ func TestLimiterKeyDifferentIPsAreIndependent(t *testing.T) {
 	// Same username from different IPs must produce different keys,
 	// so an attacker from one IP cannot lock out the legitimate user
 	// from another IP (issue #63).
-	r1 := httptest.NewRequest("POST", "/login", nil)
+	r1 := httptest.NewRequestWithContext(t.Context(), "POST", "/login", nil)
 	r1.RemoteAddr = "192.168.1.1:1234"
-	r2 := httptest.NewRequest("POST", "/login", nil)
+	r2 := httptest.NewRequestWithContext(t.Context(), "POST", "/login", nil)
 	r2.RemoteAddr = "192.168.1.2:1234"
 
 	k1 := limiterKey("admin", r1)

@@ -18,7 +18,7 @@ func TestProxyProtoMiddlewareNoConn(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 }
@@ -27,7 +27,8 @@ func TestProxyProtoMiddlewareNonProxyConn(t *testing.T) {
 	t.Parallel()
 
 	// A plain net.Conn (not *proxyproto.Conn) must be ignored.
-	conn, err := net.Dial("tcp", "127.0.0.1:1")
+	var d net.Dialer
+	conn, err := d.DialContext(t.Context(), "tcp", "127.0.0.1:1")
 	if err == nil {
 		conn.Close()
 	}
@@ -39,7 +40,7 @@ func TestProxyProtoMiddlewareNonProxyConn(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	ctx := context.WithValue(req.Context(), connCtxKey{}, conn)
 	req = req.WithContext(ctx)
 	rec := httptest.NewRecorder()
@@ -73,7 +74,7 @@ func TestIsHTTPSWithProxySSL(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 			tt.setup(r)
 			if got := isHTTPS(r); got != tt.wantHTTPS {
 				t.Errorf("isHTTPS() = %v, want %v", got, tt.wantHTTPS)
