@@ -231,3 +231,36 @@ func TestReplacedImagesSince(t *testing.T) {
 		t.Fatalf("replaced images = %v, %v", got, err)
 	}
 }
+
+func TestReplacedImageTypesSince(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	web := stackID(t, s, "web")
+	t0 := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC)
+	finish := func(id string, typ jobs.Type, at time.Time, replaced ...string) {
+		t.Helper()
+		newJob(t, s, id, web, typ, at)
+		if err := s.FinishJob(ctx, id, jobs.StateSucceeded, "", "", JobResult{ReplacedImages: replaced}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	finish("01AAAAAAAAAAAAAAAAAAAAAAA1", jobs.TypeUpdate, t0.Add(-2*24*time.Hour), "sha256:a")
+	finish("01AAAAAAAAAAAAAAAAAAAAAAA2", jobs.TypeComposeApply, t0.Add(-24*time.Hour), "sha256:b")
+	// The same image replaced by both kinds: the most recent job wins.
+	finish("01AAAAAAAAAAAAAAAAAAAAAAA3", jobs.TypeComposeApply, t0.Add(-3*24*time.Hour), "sha256:a")
+	finish("01AAAAAAAAAAAAAAAAAAAAAAA4", jobs.TypeUpdate, t0.Add(-10*24*time.Hour), "sha256:old")
+	newJob(t, s, "01AAAAAAAAAAAAAAAAAAAAAAA5", web, jobs.TypeUpdate, t0) // still queued
+	got, err := s.ReplacedImageTypesSince(ctx, t0.Add(-7*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]jobs.Type{"sha256:a": jobs.TypeUpdate, "sha256:b": jobs.TypeComposeApply}
+	if len(got) != len(want) {
+		t.Fatalf("replaced image types = %v, want %v", got, want)
+	}
+	for id, typ := range want {
+		if got[id] != typ {
+			t.Errorf("type of %s = %q, want %q", id, got[id], typ)
+		}
+	}
+}

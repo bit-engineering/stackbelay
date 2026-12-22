@@ -32,12 +32,16 @@ func (f *fakeLister) StackOrphans(_ context.Context, dir string) ([]docker.Orpha
 
 func TestHostTab(t *testing.T) {
 	now := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
-	keep := "sha256:" + strings.Repeat("k", 64)
-	old := "sha256:" + strings.Repeat("a", 64)
+	old := "sha256:" + strings.Repeat("a", 64)   // old enough: removed
+	keepU := "sha256:" + strings.Repeat("k", 64) // kept: replaced by an update
+	keepC := "sha256:" + strings.Repeat("c", 64) // kept: replaced by a compose change
+	young := "sha256:" + strings.Repeat("y", 64) // kept: pulled recently
 	lister := &fakeLister{
 		images: []docker.DanglingImage{
 			{ID: old, LastTagTime: now.Add(-30 * 24 * time.Hour), Size: 3 << 20, RepoDigests: []string{"app@sha256:1234"}},
-			{ID: keep, LastTagTime: now.Add(-30 * 24 * time.Hour), Size: 1 << 20},
+			{ID: keepU, LastTagTime: now.Add(-30 * 24 * time.Hour), Size: 1 << 20},
+			{ID: keepC, LastTagTime: now.Add(-30 * 24 * time.Hour), Size: 2 << 20},
+			{ID: young, LastTagTime: now.Add(-time.Hour), Size: 512 << 10},
 		},
 		orphans: map[string][]docker.OrphanContainer{"web": {
 			{ID: strings.Repeat("1", 64), Name: "web-old-1", Service: "old", State: "exited"},
@@ -59,14 +63,24 @@ func TestHostTab(t *testing.T) {
 	}
 	e.server.StacksRoot = root
 	ctx := context.Background()
-	// An update replaced "keep" yesterday: the preview keeps it.
-	if err := e.st.CreateJob(ctx, store.Job{ID: "01AAAAAAAAAAAAAAAAAAAAAAA1", StackID: webID, Type: jobs.TypeUpdate,
-		Trigger: store.TriggerManual, QueuedAt: now.Add(-24 * time.Hour)}); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.st.FinishJob(ctx, "01AAAAAAAAAAAAAAAAAAAAAAA1", jobs.StateSucceeded, "", "",
-		store.JobResult{ReplacedImages: []string{keep}}, now.Add(-24*time.Hour)); err != nil {
-		t.Fatal(err)
+	// An update replaced keepU and a compose change replaced keepC
+	// yesterday: the preview keeps both and labels them by job type.
+	for _, j := range []struct {
+		id  string
+		typ jobs.Type
+		img string
+	}{
+		{"01AAAAAAAAAAAAAAAAAAAAAAA1", jobs.TypeUpdate, keepU},
+		{"01AAAAAAAAAAAAAAAAAAAAAAA2", jobs.TypeComposeApply, keepC},
+	} {
+		if err := e.st.CreateJob(ctx, store.Job{ID: j.id, StackID: webID, Type: j.typ,
+			Trigger: store.TriggerManual, QueuedAt: now.Add(-24 * time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.st.FinishJob(ctx, j.id, jobs.StateSucceeded, "", "",
+			store.JobResult{ReplacedImages: []string{j.img}}, now.Add(-24*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	e.loginAdmin()
 
@@ -87,14 +101,46 @@ func TestHostTab(t *testing.T) {
 		t.Fatalf("no preview:\n%s", r.body)
 	}
 	preview, _, _ := strings.Cut(r.body[strings.Index(r.body, `id="cleanup-preview"`):], "Recent cleanups")
-	for _, want := range []string{"web-old-1", "web-cron-1", "keep: running", "app@sha256:1234",
-		"keep: replaced by an update", "Removable: 3.0 MiB", `<code title="` + old + `">aaaaaaaaaaaa</code>`} {
+	for _, want := range []string{
+		// Orphan table unchanged.
+		"web-old-1", "web-cron-1", "keep: running",
+		// Panel header with the reclaimable subtitle.
+		"Unused untagged images", "4 images · 3.0 MiB reclaimable",
+		// Columns: Image | Status | Size (no Digest, no separate time column).
+		"<th>Image</th><th>Status</th><th class=\"num\">Size</th>",
+		// Image cell: short id plus relative and absolute pull time.
+		`<code class="img-id" title="` + old + `">aaaaaaaaaaaa</code>`,
+		"pulled 30 d ago · 2026-10-15 10:00 UTC",
+		"pulled 1 h ago · 2026-11-14 09:00 UTC",
+		// Status pills for the four reasons.
+		`<span class="pill warn"><span class="dot"></span>Will be removed</span>`,
+		`<span class="pill info"><span class="dot"></span>Replaced by a recent update</span>`,
+		`<span class="pill info"><span class="dot"></span>Replaced by a recent compose change</span>`,
+		`<span class="pill muted"><span class="dot"></span>Pulled or tagged recently</span>`,
+		// Size column, right-aligned with tabular numbers.
+		`<td class="num">3.0 MiB</td>`, `<td class="num">512.0 KiB</td>`,
+	} {
 		if !strings.Contains(preview, want) {
 			t.Errorf("preview lacks %q:\n%s", want, preview)
 		}
 	}
-	if n := strings.Count(preview, `badge warn">remove`); n != 2 {
-		t.Errorf("%d rows marked remove, want 2 (stopped orphan, old image)", n)
+	// The old markup is gone from the images panel (the orphans table above
+	// it intentionally keeps its badges).
+	panel := preview
+	if i := strings.Index(preview, `<div class="panel">`); i >= 0 {
+		panel = preview[i:]
+		if j := strings.Index(panel, `<p class="hint">Images can share`); j >= 0 {
+			panel = panel[:j]
+		}
+	}
+	for _, unwanted := range []string{"Digest", "app@sha256:1234", "keep: replaced", "Removable:", `badge warn">remove`} {
+		if strings.Contains(panel, unwanted) {
+			t.Errorf("images panel still contains %q:\n%s", unwanted, panel)
+		}
+	}
+	// The footer repeats the "Clean up now" action below the table.
+	if n := strings.Count(r.body, ">Clean up now</button>"); n != 2 {
+		t.Errorf("%d Clean up now buttons, want 2 (top and panel footer)", n)
 	}
 
 	// Clean up now: a host job, audited, admins only.

@@ -39,6 +39,16 @@ type CleanupOptions struct {
 	KeepImages []string
 }
 
+// The keep reasons of PlanImages/PlanOrphans. The web preview maps them to
+// badge labels, so they are exported.
+const (
+	// ReasonReplaced keeps images an update or compose apply replaced within
+	// ImageMinAge (by id, see CleanupOptions.KeepImages).
+	ReasonReplaced = "replaced by an update or compose change recently"
+	// ReasonYoung keeps images pulled or tagged within ImageMinAge.
+	ReasonYoung = "pulled or tagged recently"
+)
+
 // ImageCandidate is a dangling image and what the cleanup does with it.
 type ImageCandidate struct {
 	docker.DanglingImage
@@ -95,9 +105,9 @@ func PlanImages(images []docker.DanglingImage, opts CleanupOptions, now time.Tim
 		}
 		switch {
 		case slices.Contains(opts.KeepImages, img.ID):
-			c.Reason = "replaced by an update or compose change recently"
+			c.Reason = ReasonReplaced
 		case now.Sub(c.Since) < opts.ImageMinAge:
-			c.Reason = "pulled or tagged recently"
+			c.Reason = ReasonYoung
 		default:
 			c.Remove = true
 		}

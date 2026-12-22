@@ -423,6 +423,33 @@ func (s *Store) ReplacedImagesSince(ctx context.Context, since time.Time) ([]str
 	return ids, rows.Err()
 }
 
+// ReplacedImageTypesSince returns the image ids that update and compose-apply
+// jobs finished at or after since replaced, mapped to the type of the most
+// recent such job per image. The cleanup preview uses it to label why an
+// image is kept (update vs compose change); the cleanup itself only needs
+// the ids (ReplacedImagesSince), so its behavior is unchanged.
+func (s *Store) ReplacedImageTypesSince(ctx context.Context, since time.Time) (map[string]jobs.Type, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT r.value, j.type FROM jobs j, json_each(j.result, '$.replaced_images') r
+		 WHERE j.finished_at >= ? ORDER BY j.finished_at DESC`, formatTime(since))
+	if err != nil {
+		return nil, fmt.Errorf("listing replaced image types: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]jobs.Type{}
+	for rows.Next() {
+		var id string
+		var typ jobs.Type
+		if err := rows.Scan(&id, &typ); err != nil {
+			return nil, fmt.Errorf("listing replaced image types: %w", err)
+		}
+		if _, seen := out[id]; !seen { // most recent job first
+			out[id] = typ
+		}
+	}
+	return out, rows.Err()
+}
+
 // JobsInState returns all jobs in a state, oldest first.
 func (s *Store) JobsInState(ctx context.Context, state jobs.State) ([]Job, error) {
 	return s.queryJobs(ctx, `SELECT `+jobColumns+jobFrom+`WHERE j.state = ? ORDER BY j.id`, state)

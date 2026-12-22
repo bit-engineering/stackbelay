@@ -49,25 +49,39 @@
   {{- else}}
   <p class="hint">No orphan containers.</p>
   {{- end}}
-  <h3>Unused untagged images</h3>
   {{- if .Images}}
-  <table>
-    <thead><tr><th>Image</th><th>Digest</th><th>Pulled or tagged</th><th>Size</th><th></th></tr></thead>
-    <tbody>
-      {{- range .Images}}
-      <tr>
-        <td><code title="{{.ID}}">{{printf "%.12s" (slice .ID 7)}}</code></td>
-        <td>{{range $i, $d := .RepoDigests}}{{if $i}}<br>{{end}}<code>{{$d}}</code>{{else}}<span class="muted">none</span>{{end}}</td>
-        <td>{{when .Since}}</td>
-        <td>{{size .Size}}</td>
-        <td>{{if .Remove}}<span class="badge warn">remove</span>{{else}}<span class="muted">keep: {{.Reason}}</span>{{end}}</td>
-      </tr>
-      {{- end}}
-    </tbody>
-  </table>
-  <p class="hint">Removable: {{size .RemovableBytes}} (images can share layers, so less may be freed on disk). Images that
-    only a removed orphan container uses are not listed here; the cleanup removes them too if they are old enough.</p>
+  <div class="panel">
+    <div class="panel-head">
+      <h3>Unused untagged images</h3>
+      <span class="sub">{{len .Images}} images · {{size .RemovableBytes}} reclaimable</span>
+    </div>
+    <table class="cleanup-images">
+      <thead><tr><th>Image</th><th>Status</th><th class="num">Size</th></tr></thead>
+      <tbody>
+        {{- range .Images}}
+        <tr>
+          <td>
+            <code class="img-id" title="{{.ID}}">{{printf "%.12s" (slice .ID 7)}}</code>
+            <span class="img-sub">pulled {{ago .Since}} ago · {{when .Since}}</span>
+          </td>
+          <td><span class="pill {{.Tone}}"><span class="dot"></span>{{.Badge}}</span></td>
+          <td class="num">{{size .Size}}</td>
+        </tr>
+        {{- end}}
+      </tbody>
+    </table>
+    <div class="panel-foot">
+      <form method="post" action="/admin/host/cleanup" class="inline"
+            data-confirm="Remove stopped orphan containers and old unused images now?">
+        <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+        <button type="submit"{{if $.Data.Unavailable}} disabled title="{{$.Data.Unavailable}}"{{end}}>Clean up now</button>
+      </form>
+    </div>
+  </div>
+  <p class="hint">Images can share layers, so less may be freed on disk. Images that only a removed orphan container
+    uses are not listed here; the cleanup removes them too if they are old enough.</p>
   {{- else}}
+  <h3>Unused untagged images</h3>
   <p class="hint">No unused untagged images.</p>
   {{- end}}
 </section>

@@ -36,9 +36,27 @@ type hostPage struct {
 	NewCron     string // the schedule form's input after an error
 	Jobs        []store.Job
 	// Preview is set when the admin asked for it (?preview=1).
-	Preview      *jobs.CleanupPlan
+	Preview      *cleanupPreviewView
 	PreviewError string
 	NoLister     bool // this installation cannot list (no docker CLI)
+}
+
+// cleanupImageRow is one row of the preview's images table: the candidate's
+// data plus the status pill that says what the cleanup does with it.
+type cleanupImageRow struct {
+	ID    string
+	Since time.Time
+	Size  int64
+	Badge string // pill label
+	Tone  string // pill tone: "warn", "info", "muted"
+}
+
+// cleanupPreviewView is the cleanup plan with the images as display rows.
+// The embedded plan provides orphans, problems and RemovableBytes; Images
+// shadows the plan's candidates with the rows.
+type cleanupPreviewView struct {
+	jobs.CleanupPlan
+	Images []cleanupImageRow
 }
 
 // MinAgeLabel is the minimum age for the page, e.g. "7 days" or "36 hours".
@@ -82,30 +100,69 @@ func (s *Server) renderHost(w http.ResponseWriter, r *http.Request, status int, 
 			s.Logger.Warn("cleanup preview", "error", err)
 			page.PreviewError = "Listing failed: " + truncate(err.Error(), 300)
 		} else {
-			page.Preview = &plan
+			page.Preview = plan
 		}
 	}
 	s.render(w, r, status, "admin_host.html", pageData{Title: "Host", Error: errMsg, Data: page})
 }
 
 // cleanupPreview lists what a cleanup would remove now, with the rules the
-// dispatcher gives the job (see Dispatcher.cleanupSpec).
-func (s *Server) cleanupPreview(ctx context.Context) (jobs.CleanupPlan, error) {
+// dispatcher gives the job (see Dispatcher.cleanupSpec), as display rows.
+func (s *Server) cleanupPreview(ctx context.Context) (*cleanupPreviewView, error) {
 	ctx, cancel := context.WithTimeout(ctx, cleanupPreviewTimeout)
 	defer cancel()
 	var list []stacks.Stack
 	if s.StacksRoot != "" {
 		var err error
 		if list, err = stacks.Discover(s.StacksRoot); err != nil {
-			return jobs.CleanupPlan{}, err
+			return nil, err
 		}
 	}
 	now := s.now()
-	keep, err := s.Store.ReplacedImagesSince(ctx, now.Add(-s.CleanupImageMinAge))
+	since := now.Add(-s.CleanupImageMinAge)
+	keep, err := s.Store.ReplacedImagesSince(ctx, since)
 	if err != nil {
-		return jobs.CleanupPlan{}, err
+		return nil, err
 	}
-	return jobs.ListCleanup(ctx, s.Cleanup, list, jobs.CleanupOptions{ImageMinAge: s.CleanupImageMinAge, KeepImages: keep}, now)
+	plan, err := jobs.ListCleanup(ctx, s.Cleanup, list, jobs.CleanupOptions{ImageMinAge: s.CleanupImageMinAge, KeepImages: keep}, now)
+	if err != nil {
+		return nil, err
+	}
+	return &cleanupPreviewView{CleanupPlan: plan, Images: s.imageRows(ctx, plan, since)}, nil
+}
+
+// imageRows turns the plan's image candidates into table rows with the
+// status pill of each: removable images, and kept ones labeled with why
+// (replaced by an update or a compose change — the replacing job's type —
+// or pulled/tagged too recently).
+func (s *Server) imageRows(ctx context.Context, plan jobs.CleanupPlan, since time.Time) []cleanupImageRow {
+	types, err := s.Store.ReplacedImageTypesSince(ctx, since)
+	if err != nil {
+		// Display only: fall back to the combined label.
+		s.Logger.Warn("cleanup preview: listing replaced image types", "error", err)
+	}
+	rows := make([]cleanupImageRow, 0, len(plan.Images))
+	for _, img := range plan.Images {
+		row := cleanupImageRow{ID: img.ID, Since: img.Since, Size: img.Size}
+		switch {
+		case img.Remove:
+			row.Badge, row.Tone = "Will be removed", "warn"
+		case img.Reason == jobs.ReasonReplaced:
+			row.Badge, row.Tone = "Replaced recently", "info"
+			switch types[img.ID] {
+			case jobs.TypeUpdate:
+				row.Badge = "Replaced by a recent update"
+			case jobs.TypeComposeApply:
+				row.Badge = "Replaced by a recent compose change"
+			}
+		case img.Reason == jobs.ReasonYoung:
+			row.Badge, row.Tone = "Pulled or tagged recently", "muted"
+		default:
+			row.Badge, row.Tone = img.Reason, "muted"
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 // startCleanup queues a host cleanup (admin only).

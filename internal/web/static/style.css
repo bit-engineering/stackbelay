@@ -7,6 +7,7 @@
   --fg: #1d2127; --muted: #5d6673; --bg: #f6f7f9; --card: #fff; --input: #fff;
   --accent: #2357d9; --on-accent: #fff; --error: #b3261e; --on-error: #fff; --warn: #8a5a00; --border: #d9dde3;
   --ok-bg: #dcefe0; --ok-fg: #1d6b2f; --warn-bg: #fbecc8; --err-bg: #f9dedc; --run-bg: #dbe5fb;
+  --tint: #eceff3; --hover: #f2f4f7;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color: var(--fg); background: var(--bg);
 }
@@ -15,6 +16,7 @@
     --fg: #e3e7ed; --muted: #9aa4b2; --bg: #14171c; --card: #1c2027; --input: #12151a;
     --accent: #7ea4ff; --on-accent: #0d1424; --error: #f28b82; --on-error: #2b0b09; --warn: #e8b44c; --border: #343a44;
     --ok-bg: #1f3a27; --ok-fg: #8fd6a2; --warn-bg: #3d3216; --err-bg: #47201d; --run-bg: #1d2b4a;
+    --tint: #262c36; --hover: #222834;
   }
 }
 body { margin: 0; }
@@ -70,6 +72,43 @@ form.inline { display: flex; gap: .8rem; align-items: center; }
 td.actions form.inline { display: inline-flex; margin-right: .4rem; }
 .actions-row { display: flex; gap: .8rem 1.6rem; flex-wrap: wrap; align-items: center; }
 .actions-row + .actions-row { margin-top: .8rem; }
+
+/* Cleanup preview panel (admin Host tab): the unused-images table with
+   status pills. Uses the theme variables, so the dark scheme applies. */
+.panel {
+  background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+  overflow: hidden; margin: .6rem 0 1rem;
+}
+.panel-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: .4rem 1rem; flex-wrap: wrap; padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.panel-head h3 { margin: 0; font-size: 1rem; }
+.panel-head .sub { color: var(--muted); font-size: .85rem; }
+.panel table { border: 0; border-radius: 0; }
+.panel th {
+  text-transform: uppercase; font-size: 11px; letter-spacing: .07em;
+  color: var(--muted); font-weight: 600;
+}
+.panel th, .panel td { padding: 14px 16px; }
+.panel tbody tr:hover td { background: var(--hover); }
+.panel .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.panel-foot {
+  display: flex; justify-content: flex-end; padding: 12px 16px;
+  border-top: 1px solid var(--border);
+}
+.img-id { font-size: .95rem; }
+.img-sub { display: block; color: var(--muted); font-size: .8rem; margin-top: .15rem; }
+.pill {
+  display: inline-flex; align-items: center; gap: .45rem; white-space: nowrap;
+  font-size: 11px; font-weight: 600; line-height: 1.4;
+  padding: .28rem .6rem; border-radius: 999px;
+  background: var(--tint); color: var(--muted);
+}
+.pill .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+.pill.info { background: var(--run-bg); color: var(--accent); }
+.pill.warn { background: var(--warn-bg); color: var(--warn); }
 table + form.card { margin-top: 1rem; }
 label.check { display: flex; gap: .5rem; align-items: center; }
 label.check:has(input:disabled) { color: var(--muted); }
