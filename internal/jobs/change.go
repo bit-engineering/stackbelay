@@ -164,6 +164,7 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 
 	// 4. Stop.
 	if len(running) > 0 {
+		p.startLogPipe(ctx, stack.Dir)
 		log.Info("stopping stack")
 		p.phase("stopping stack")
 		if err := p.Docker.Stop(dctx, stack.Dir); err != nil {

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/bit-engineering/stackbelay/internal/docker"
 	"github.com/bit-engineering/stackbelay/internal/restic"
@@ -161,6 +162,13 @@ func (f *fakeDocker) ImageExists(ctx context.Context, ref string) (bool, error) 
 func (f *fakeDocker) WaitHealthy(ctx context.Context, dir string, services []string) error {
 	f.calls.add("docker.WaitHealthy")
 	return f.fail("WaitHealthy")
+}
+
+func (f *fakeDocker) FollowLogs(ctx context.Context, dir string, tailLines int, since time.Time, fn func(docker.LogLine) error) error {
+	f.calls.add("docker.FollowLogs")
+	// Block until the context is done, like the real FollowLogs.
+	<-ctx.Done()
+	return ctx.Err()
 }
 
 type fakeRestic struct {

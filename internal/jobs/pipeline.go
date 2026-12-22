@@ -26,6 +26,19 @@ const (
 	DefaultHealthTimeout = 2 * time.Minute
 )
 
+// ContainerLogPiper captures the live container logs of a stack during a
+// job (issue #61). The pipeline calls Start before the first state-changing
+// Docker operation (stop, start, up, down); the worker calls Stop when the
+// job ends.
+type ContainerLogPiper interface {
+	// Start begins piping "docker compose logs --follow --tail 20" for the
+	// stack in dir to the job's container-logs.txt. It returns immediately;
+	// the piping runs in a goroutine. A second call is a no-op.
+	Start(ctx context.Context, dir string)
+	// Stop ends the log piping. It blocks until the goroutine has finished.
+	Stop()
+}
+
 // Pipeline runs backup and restore jobs for one repository.
 type Pipeline struct {
 	Docker docker.Client
@@ -44,6 +57,9 @@ type Pipeline struct {
 	// Progress receives the phases of the job (nil: none are reported).
 	// restic's transfer progress reaches it directly from restic.CLI.
 	Progress ProgressReporter
+	// LogPiper captures the stack's container logs during the job
+	// (issue #61); nil: no capture.
+	LogPiper ContainerLogPiper
 	// phasePrefix marks the phases of a rollback ("rollback: ").
 	phasePrefix string
 	// UpdateHealthTimeout bounds the health check after an update; default
@@ -92,6 +108,15 @@ func (p *Pipeline) logger() *slog.Logger {
 		return slog.Default()
 	}
 	return p.Logger
+}
+
+// startLogPipe begins capturing the stack's container logs (issue #61).
+// It is called before the first state-changing Docker operation (stop,
+// start, up, down) in each pipeline. A nil LogPiper does nothing.
+func (p *Pipeline) startLogPipe(ctx context.Context, dir string) {
+	if p.LogPiper != nil {
+		p.LogPiper.Start(ctx, dir)
+	}
 }
 
 func (p *Pipeline) now() time.Time {

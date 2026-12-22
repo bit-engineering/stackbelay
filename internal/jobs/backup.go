@@ -89,6 +89,7 @@ func (p *Pipeline) Backup(ctx context.Context, stack stacks.Stack) (res BackupRe
 	}()
 
 	// 4. Stop.
+	p.startLogPipe(ctx, stack.Dir)
 	log.Info("stopping stack")
 	p.phase("stopping stack")
 	if err := p.Docker.Stop(dctx, stack.Dir); err != nil {

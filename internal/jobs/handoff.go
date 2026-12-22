@@ -26,6 +26,10 @@ const (
 	SpecFile   = "spec.json"
 	StatusFile = "status.json"
 	LogFile    = "log.txt"
+	// ContainerLogsFile holds the live container logs of the stack during
+	// the job (docker compose logs --follow), started before the first
+	// state-changing Docker operation (issue #61).
+	ContainerLogsFile = "container-logs.txt"
 	// ComposeNewFile is the new compose file of a compose-apply job
 	// (written by the manager); ComposePreviousFile the replaced one
 	// (written by the worker, for a manual revert).

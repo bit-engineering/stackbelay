@@ -12,6 +12,7 @@ import (
 // Containers, networks and volumes are kept (never compose down).
 func (p *Pipeline) Stop(ctx context.Context, stack stacks.Stack) error {
 	log := p.logger().With("stack", stack.Name, "job", "stop")
+	p.startLogPipe(ctx, stack.Dir)
 	log.Info("stopping stack")
 	p.phase("stopping stack")
 	if err := p.Docker.Stop(ctx, stack.Dir); err != nil {
@@ -48,6 +49,7 @@ func (p *Pipeline) Start(ctx context.Context, stack stacks.Stack) error {
 	if len(existing) == 0 {
 		return errors.New("the stack has no containers to start (create them once with \"docker compose up\")")
 	}
+	p.startLogPipe(ctx, stack.Dir)
 	if err := p.bringUp(ctx, log, stack.Dir, nil, existing, false); err != nil {
 		return fmt.Errorf("starting stack: %w", err)
 	}
@@ -91,6 +93,7 @@ func (p *Pipeline) Restart(ctx context.Context, stack stacks.Stack) (err error) 
 			err = errors.Join(err, fmt.Errorf("starting stack: %w", startErr))
 		}
 	}()
+	p.startLogPipe(ctx, stack.Dir)
 	log.Info("stopping stack")
 	p.phase("stopping stack")
 	if err := p.Docker.Stop(ctx, stack.Dir); err != nil {
@@ -119,6 +122,7 @@ func (p *Pipeline) Up(ctx context.Context, stack stacks.Stack) error {
 		names = append(names, s.Name)
 	}
 	p.pullMissing(ctx, log, stack.Dir, names)
+	p.startLogPipe(ctx, stack.Dir)
 	log.Info("creating and starting stack (compose up)", "services", names)
 	p.phase("starting stack")
 	if err := p.Docker.UpAll(ctx, stack.Dir); err != nil {
@@ -143,6 +147,7 @@ func (p *Pipeline) Down(ctx context.Context, stack stacks.Stack) error {
 	if _, err := p.services(ctx, log, stack.Dir); err != nil { // the project owner check, before removing anything
 		return fmt.Errorf("reading stack state: %w", err)
 	}
+	p.startLogPipe(ctx, stack.Dir)
 	log.Info("removing containers and networks (compose down; volumes are kept)")
 	p.phase("removing containers")
 	if err := p.Docker.Down(ctx, stack.Dir); err != nil {

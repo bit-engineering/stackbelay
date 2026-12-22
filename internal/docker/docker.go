@@ -6,6 +6,7 @@ package docker
 
 import (
 	"context"
+	"time"
 )
 
 // ServiceState describes one compose service at a point in time.
@@ -73,4 +74,10 @@ type Client interface {
 	// WaitHealthy blocks until all given services are running and, if they
 	// have a healthcheck, healthy. It gives up when ctx is done.
 	WaitHealthy(ctx context.Context, projectDir string, services []string) error
+	// FollowLogs runs "docker compose logs --follow" for the stack in
+	// projectDir and calls fn for every line. It blocks until ctx is done,
+	// fn returns an error, or compose ends. tailLines sets how many recent
+	// lines each container starts with; since (if non-zero) resumes at that
+	// time instead.
+	FollowLogs(ctx context.Context, projectDir string, tailLines int, since time.Time, fn func(LogLine) error) error
 }

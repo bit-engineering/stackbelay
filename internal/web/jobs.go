@@ -312,8 +312,11 @@ type jobPage struct {
 	Log       []logLine
 	LogCut    bool  // only the end of the log is shown
 	LogOffset int64 // byte offset in log.txt after the shown lines; the live stream continues there
-	CanCancel bool
-	CSRF      string
+	// ContainerLogs is the raw content of container-logs.txt (the stack's
+	// container logs captured during the job, issue #61); "" if none.
+	ContainerLogs string
+	CanCancel     bool
+	CSRF          string
 	// LogDeleted: the job finished before the log retention period, so its
 	// directory (and log) was deleted (issue #16); RetentionDays is the
 	// period in days.
@@ -338,6 +341,19 @@ func (s *Server) jobDetail(w http.ResponseWriter, r *http.Request) {
 		page.LogDeleted = errors.Is(err, os.ErrNotExist) && s.JobLogRetention > 0 && j.State.Final() &&
 			!j.FinishedAt.IsZero() && s.now().Sub(j.FinishedAt) > s.JobLogRetention
 		page.RetentionDays = int(s.JobLogRetention.Hours() / 24)
+
+		// Container logs captured during the job (issue #61). Plain text,
+		// not JSON like the job log; shown in full (bounded by the tail
+		// limit below).
+		if b, err := os.ReadFile(s.containerLogsPath(j.ID)); err == nil {
+			const maxContainerLogBytes = 256 << 10
+			if len(b) > maxContainerLogBytes {
+				b = b[len(b)-maxContainerLogBytes:]
+			}
+			page.ContainerLogs = string(b)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			s.Logger.Warn("reading container logs", "job_id", j.ID, "error", err)
+		}
 	}
 	title := fmt.Sprintf("%s of %s", capitalize(string(j.Type)), j.StackName)
 	if j.Type.Host() {

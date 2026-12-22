@@ -44,6 +44,12 @@ func (s *Server) logPath(jobID string) string {
 	return filepath.Join(s.JobsDir, jobID, jobs.LogFile) // jobID is validated (ValidJobID)
 }
 
+// containerLogsPath is the path of the container logs captured during a
+// job (issue #61).
+func (s *Server) containerLogsPath(jobID string) string {
+	return filepath.Join(s.JobsDir, jobID, jobs.ContainerLogsFile) // jobID is validated (ValidJobID)
+}
+
 // readLogTail reads the end of a job log for the page. next is the byte
 // offset after the last complete line; the live stream continues there.
 // Times are shown in loc.

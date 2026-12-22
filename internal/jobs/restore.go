@@ -115,6 +115,7 @@ func (p *Pipeline) Restore(ctx context.Context, stack stacks.Stack, opts Restore
 	}()
 
 	// 2./3. Stop, then safety snapshot of the stopped (consistent) stack.
+	p.startLogPipe(ctx, stack.Dir)
 	log.Info("stopping stack")
 	p.phase("stopping stack")
 	if err := p.Docker.Stop(ctx, stack.Dir); err != nil {

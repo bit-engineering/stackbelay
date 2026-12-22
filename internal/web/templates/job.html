@@ -13,6 +13,13 @@
   {{- if not .Log}}
   <p class="hint" id="job-log-empty">{{if .LogDeleted}}The log was deleted: jobs keep their log for {{.RetentionDays}} days (<code>STACKBELAY_JOB_LOG_RETENTION</code>).{{else if .Job.State.Final}}No log.{{else}}The log appears when the worker starts.{{end}}</p>
   {{- end}}
+
+  {{- /* Container logs captured during the job (issue #61). */}}
+  {{- with .ContainerLogs}}
+  <h2>Container logs</h2>
+  <p class="hint">Live output of the stack's containers during the job (last 256 KiB).</p>
+  <div class="log" role="log">{{.}}</div>
+  {{- end}}
 </div>
 <script src="{{asset "joblog.js"}}" defer></script>
 {{- end}}

@@ -181,7 +181,12 @@ The worker writes into the job directory:
 - `status.json` (`jobs.Status`), atomically, at start and end; an invalid
   spec still gets a `failed` status;
 - `log.txt`, JSON lines (`log/slog`), credentials redacted;
-- `progress.json` while it runs (see "Job progress").
+- `progress.json` while it runs (see "Job progress");
+- `container-logs.txt` (issue #61): the stack's live container logs
+  (`docker compose logs --follow --tail 20`), piped from just before the
+  first state-changing Docker operation (stop, start, up, down) until the
+  job ends. The pipe reconnects when containers are stopped/recreated
+  mid-job. Shown on the job page as "Container logs".
 
 Files, not the database, are the channel, because the manager may be
 stopped during a self-backup. On startup `Dispatcher.Reconcile` finishes

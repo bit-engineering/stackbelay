@@ -132,6 +132,15 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 		DowntimeTimeout: cfg.DowntimeTimeout,
 	}
 	if jobDir != "" {
+		// Capture the stack's container logs during the job (issue #61).
+		logPiper := &jobs.FileLogPiper{
+			Docker: dockerCLI,
+			Path:   filepath.Join(jobDir, jobs.ContainerLogsFile),
+			Logger: log,
+		}
+		p.LogPiper = logPiper
+		defer logPiper.Stop()
+
 		// Started by the manager: stopping the stack needs a downtime slot,
 		// which the manager grants through the job directory.
 		p.Downtime = &jobs.FileDowntimeGate{Dir: jobDir}
