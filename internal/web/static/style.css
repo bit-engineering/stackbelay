@@ -112,8 +112,18 @@ td.actions form.inline { display: inline-flex; margin-right: .4rem; }
 .pill.err { background: var(--err-bg); color: var(--error); }
 
 /* Audit log (admin Audit tab): same panel as the cleanup preview, plus
-   avatar chips, stack chips and bordered action pills. */
-.audit th, .audit td { padding: 13px 16px; }
+   avatar chips, stack chips and bordered action pills. Fixed layout with
+   explicit widths for the narrow columns, so only Detail flexes and long
+   unbreakable content truncates there instead of squeezing the others. */
+.audit table { table-layout: fixed; width: 100%; }
+.audit .c-time { width: 170px; }   /* fits "12 min ago" and the absolute line below */
+.audit .c-user { width: 130px; }   /* avatar + short username */
+.audit .c-action { width: 200px; } /* fits the longest action pill */
+.audit .c-stack { width: 160px; }  /* fits typical stack name chips */
+.audit th, .audit td {
+  padding: 13px 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.audit td.detail { min-width: 0; }
 .audit .pill { border: 1px solid color-mix(in srgb, currentColor 30%, transparent); }
 .time-rel { display: block; }
 .sub, .img-sub { display: block; color: var(--muted); font-size: .8rem; margin-top: .15rem; }

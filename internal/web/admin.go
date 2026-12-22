@@ -66,7 +66,8 @@ type auditRow struct {
 	Tone         string // action pill tone: "info", "ok", "err", "warn", "muted"
 	StackName    string
 	StackRemoved bool
-	Detail       template.HTML // escaped, with job ids abbreviated
+	Detail       template.HTML // escaped, with long tokens shortened
+	DetailRaw    string        // the untruncated detail, for the cell's title
 }
 
 // auditPage is the admin Audit log tab.
@@ -111,7 +112,7 @@ func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request) {
 func newAuditRow(e store.AuditEntry) auditRow {
 	row := auditRow{
 		At: e.At, Action: e.Action, StackName: e.StackName, StackRemoved: e.StackRemoved,
-		Tone: auditTone(e.Action, e.Detail), Detail: auditDetail(e.Detail),
+		Tone: auditTone(e.Action, e.Detail), Detail: auditDetail(e.Detail), DetailRaw: e.Detail,
 	}
 	switch {
 	case e.Username != "":
@@ -152,14 +153,24 @@ func auditTone(action, detail string) string {
 // detail sentence.
 var ulidInText = regexp.MustCompile(`\b[0-9A-HJKMNP-TV-Z]{26}\b`)
 
+// sha256InText matches a sha256 digest with its optional "sha256" prefix, as
+// in the compose-apply detail ("sha256 <64 hex>").
+var sha256InText = regexp.MustCompile(`sha256:? ?[0-9a-f]{64}`)
+
+// longToken matches any other unbreakable token of 33+ characters (long file
+// names, host names, bare hex ids, ...).
+var longToken = regexp.MustCompile(`\S{33,}`)
+
 // auditDetail renders an audit detail as HTML: everything escaped, job ids
-// abbreviated to their first 8 characters plus an ellipsis, the full id in
-// the title attribute for hover.
+// (ULIDs) abbreviated to their first 8 characters with the full id in the
+// title, sha256 digests shortened to "sha256:<first 8>…", and any other token
+// longer than 32 characters cut to a 24-character prefix plus an ellipsis.
+// The full untruncated detail goes to the cell's title attribute (DetailRaw).
 func auditDetail(detail string) template.HTML {
 	var b strings.Builder
 	last := 0
 	for _, m := range ulidInText.FindAllStringIndex(detail, -1) {
-		b.WriteString(template.HTMLEscapeString(detail[last:m[0]]))
+		b.WriteString(template.HTMLEscapeString(shortenTokens(detail[last:m[0]])))
 		id := detail[m[0]:m[1]]
 		b.WriteString(`<code class="job-id" title="`)
 		b.WriteString(template.HTMLEscapeString(id))
@@ -168,6 +179,19 @@ func auditDetail(detail string) template.HTML {
 		b.WriteString("…</code>")
 		last = m[1]
 	}
-	b.WriteString(template.HTMLEscapeString(detail[last:]))
+	b.WriteString(template.HTMLEscapeString(shortenTokens(detail[last:])))
 	return template.HTML(b.String()) //nolint:gosec // G203: every piece is escaped above; only fixed tags are added
+}
+
+// shortenTokens shortens the long unbreakable tokens of a detail text segment
+// (no HTML in it): sha256 digests and any other token of 33+ characters.
+func shortenTokens(s string) string {
+	s = sha256InText.ReplaceAllStringFunc(s, func(m string) string {
+		hex := m[len(m)-64:] // the digest is the last 64 characters of the match
+		return "sha256:" + hex[:8] + "…"
+	})
+	return longToken.ReplaceAllStringFunc(s, func(tok string) string {
+		r := []rune(tok)
+		return string(r[:24]) + "…"
+	})
 }

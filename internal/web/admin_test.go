@@ -173,6 +173,14 @@ func TestAdminAuditRows(t *testing.T) {
 	add(now.Add(-30*time.Second), admin.ID, "job.finish", "job "+idDone+" (restore): cancelled", 0)
 	add(now.Add(-3*time.Hour), admin.ID, "job.cancel", "job "+idCancel, web)
 	add(now.Add(-4*time.Hour), 0, "login.failure", `username "ghost"`, 0) // system row
+	// Long unbreakable content: a compose-apply detail with a sha256 digest
+	// and a long file name (the layout must truncate these in the Detail
+	// column only, full text in the title attribute).
+	hex := "08687521cf429a6e63a988231f93f991fa06dda3f9131547aa6d92a83522abcd" // 64 hex chars
+	longDetail := "compose-apply of docker-compose.yml: sha256 " + hex + ", 4213 bytes, backup: true"
+	add(now.Add(-5*time.Hour), admin.ID, "job.create", longDetail, web)
+	longName := "compose-apply of a-very-long-compose-file-name-that-exceeds-thirtytwo.yml: sha256 " + hex + ", 1 bytes, backup: false"
+	add(now.Add(-6*time.Hour), admin.ID, "job.create", longName, web)
 
 	r := e.get("/admin/audit")
 	expect(t, r, http.StatusOK, "")
@@ -203,13 +211,24 @@ func TestAdminAuditRows(t *testing.T) {
 		`<code class="job-id" title="` + idCreate + `">01AAAAAA…</code>`,
 		`<code class="job-id" title="` + idErr + `">01CCCCCC…</code> (backup): failed`,
 		"job <code", // detail sentence kept around the id
+		// Fixed layout: explicit widths on the narrow columns, Detail flexes.
+		`<th class="c-time">Time</th>`, `<th class="c-user">User</th>`,
+		`<th class="c-action">Action</th>`, `<th class="c-stack">Stack</th>`, `<th>Detail</th>`,
+		// Long tokens shortened in the rendered text, full detail in the title.
+		"sha256:08687521…",
+		"a-very-long-compose-file…",
+		`<td class="detail" title="` + longDetail + `">`,
 	} {
 		if !strings.Contains(r.body, want) {
 			t.Errorf("audit page lacks %q:\n%s", want, r.body)
 		}
 	}
-	// The full job id appears only in the title attribute, not as text.
+	// The full job id and the full digest appear only in title attributes,
+	// never as rendered text.
 	if strings.Contains(r.body, ">"+idCreate+"<") {
 		t.Errorf("full job id rendered as text:\n%s", r.body)
+	}
+	if n := strings.Count(r.body, hex); n != 2 { // once per title attribute of the two long entries
+		t.Errorf("full digest appears %d times, want 2 (title attributes only)", n)
 	}
 }
