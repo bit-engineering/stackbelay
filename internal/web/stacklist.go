@@ -150,3 +150,28 @@ func formatAge(d time.Duration) string {
 		return fmt.Sprintf("%d y", int(d/(365*24*time.Hour)))
 	}
 }
+
+// formatTimeAgo describes a duration in words, for the audit log's primary
+// time line: "just now", "12 min ago", "2 h ago", "yesterday", "5 days ago",
+// "1 year ago".
+func formatTimeAgo(d time.Duration) string {
+	d = max(d, 0)
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%d min ago", int(d/time.Minute))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%d h ago", int(d/time.Hour))
+	case d < 48*time.Hour:
+		return "yesterday"
+	case d < 365*24*time.Hour:
+		return fmt.Sprintf("%d days ago", int(d/(24*time.Hour)))
+	default:
+		if y := int(d / (365 * 24 * time.Hour)); y == 1 {
+			return "1 year ago"
+		} else {
+			return fmt.Sprintf("%d years ago", y)
+		}
+	}
+}

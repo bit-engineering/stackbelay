@@ -90,8 +90,15 @@ func TestAdminAudit(t *testing.T) {
 	}
 	r := e.get("/admin/audit")
 	expect(t, r, http.StatusOK, "")
-	for _, want := range []string{`aria-current="page">Audit log</a>`, "<td>admin</td>", "<code>test.stack</code>",
-		`<a href="/stacks/web">web</a>`, "&lt;b&gt;detail&lt;/b&gt;", "<code>login.success</code>"} {
+	for _, want := range []string{
+		`aria-current="page">Audit log</a>`,
+		`<span class="avatar">A</span>admin`,
+		`<span class="pill muted"><span class="dot"></span>test.stack</span>`,
+		`<a href="/stacks/web"><code class="chip">web</code></a>`,
+		"&lt;b&gt;detail&lt;/b&gt;",
+		`<span class="pill muted"><span class="dot"></span>login.success</span>`,
+		"Audit log", "latest",
+	} {
 		if !strings.Contains(r.body, want) {
 			t.Errorf("audit page lacks %q:\n%s", want, r.body)
 		}
@@ -133,3 +140,76 @@ func TestAdminAudit(t *testing.T) {
 }
 
 var olderLink = regexp.MustCompile(`<a href="(/admin/audit\?before=\d+)">Older entries</a>`)
+
+// The audit log rows: action pill tones, avatar chips (including the system
+// row), stack chips, relative + absolute time, and job id abbreviation in
+// the detail.
+func TestAdminAuditRows(t *testing.T) {
+	e := newEnv(t, true, true)
+	web, _ := e.setupStacks()
+	ctx := context.Background()
+	e.loginAdmin()
+	admin, err := e.st.UserByUsername(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.server.Hostname = "testhost"
+	now := e.now
+	ulid := func(c string) string { return "01" + strings.Repeat(c, 24) } // 26 chars, valid ULID alphabet
+	add := func(at time.Time, userID int64, action, detail string, stackID int64) {
+		t.Helper()
+		if err := e.st.AddAudit(ctx, store.AuditEntry{At: at, UserID: userID, Action: action, Detail: detail, StackID: stackID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	idCreate := ulid("A")
+	idOk := ulid("B")
+	idErr := ulid("C")
+	idCancel := ulid("D")
+	idDone := ulid("E")
+	add(now.Add(-12*time.Minute), admin.ID, "job.create", "job "+idCreate+": host cleanup", 0)
+	add(now.Add(-2*time.Hour), admin.ID, "job.finish", "job "+idOk+" (update): succeeded", web)
+	add(now.Add(-26*time.Hour), admin.ID, "job.finish", "job "+idErr+" (backup): failed", web)
+	add(now.Add(-30*time.Second), admin.ID, "job.finish", "job "+idDone+" (restore): cancelled", 0)
+	add(now.Add(-3*time.Hour), admin.ID, "job.cancel", "job "+idCancel, web)
+	add(now.Add(-4*time.Hour), 0, "login.failure", `username "ghost"`, 0) // system row
+
+	r := e.get("/admin/audit")
+	expect(t, r, http.StatusOK, "")
+	for _, want := range []string{
+		// Panel header with host and event count.
+		"testhost · latest",
+		// Time cells: relative primary, absolute muted secondary.
+		`<span class="time-rel">12 min ago</span>`,
+		`<span class="time-rel">2 h ago</span>`,
+		`<span class="time-rel">yesterday</span>`,
+		`<span class="time-rel">just now</span>`,
+		`<span class="sub">2026-11-14 09:48 UTC</span>`,
+		`<span class="sub">2026-11-13 08:00 UTC</span>`,
+		// Action pills by tone.
+		`<span class="pill info"><span class="dot"></span>job.create</span>`,
+		`<span class="pill ok"><span class="dot"></span>job.finish</span>`,
+		`<span class="pill err"><span class="dot"></span>job.finish</span>`,
+		`<span class="pill warn"><span class="dot"></span>job.finish</span>`,
+		`<span class="pill warn"><span class="dot"></span>job.cancel</span>`,
+		`<span class="pill muted"><span class="dot"></span>login.failure</span>`,
+		// Avatars: admin initial and the system row.
+		`<span class="avatar">A</span>admin`,
+		`<span class="avatar">S</span><span class="muted">system</span>`,
+		// Stack chips: linked, and "—" without a stack.
+		`<a href="/stacks/web"><code class="chip">web</code></a>`,
+		`<span class="muted">—</span>`,
+		// Job id abbreviated in the detail, full id in the title.
+		`<code class="job-id" title="` + idCreate + `">01AAAAAA…</code>`,
+		`<code class="job-id" title="` + idErr + `">01CCCCCC…</code> (backup): failed`,
+		"job <code", // detail sentence kept around the id
+	} {
+		if !strings.Contains(r.body, want) {
+			t.Errorf("audit page lacks %q:\n%s", want, r.body)
+		}
+	}
+	// The full job id appears only in the title attribute, not as text.
+	if strings.Contains(r.body, ">"+idCreate+"<") {
+		t.Errorf("full job id rendered as text:\n%s", r.body)
+	}
+}

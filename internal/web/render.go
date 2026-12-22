@@ -63,6 +63,9 @@ func (s *Server) templateFuncs(assets map[string]string) template.FuncMap {
 		// #37); the full time belongs in a tooltip (when).
 		"ago": func(t time.Time) string { return formatAge(s.now().Sub(t)) },
 		"in":  func(t time.Time) string { return "in " + formatAge(t.Sub(s.now())) },
+		// timeAgo shows t in words ("12 min ago", "yesterday"), the primary
+		// time line of the audit log.
+		"timeAgo": func(t time.Time) string { return formatTimeAgo(s.now().Sub(t)) },
 		// timeZone names the zone times are shown in, e.g. "Europe/Berlin".
 		"timeZone": s.zoneName,
 		// bytes, percent and seconds format job progress.

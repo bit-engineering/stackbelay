@@ -3,20 +3,29 @@
 {{template "admin-tabs" "audit"}}
 {{- with .Data}}
 {{- if .Entries}}
-<table>
-  <thead><tr><th>Time</th><th>User</th><th>Action</th><th>Stack</th><th>Detail</th></tr></thead>
-  <tbody>
-    {{- range .Entries}}
-    <tr>
-      <td>{{when .At}}</td>
-      <td>{{if .Username}}{{.Username}}{{else if .UserID}}#{{.UserID}}{{else}}<span class="muted">—</span>{{end}}</td>
-      <td><code>{{.Action}}</code></td>
-      <td>{{if .StackRemoved}}{{.StackName}}{{else if .StackName}}<a href="/stacks/{{.StackName}}">{{.StackName}}</a>{{else}}<span class="muted">—</span>{{end}}</td>
-      <td>{{.Detail}}</td>
-    </tr>
-    {{- end}}
-  </tbody>
-</table>
+<div class="panel audit">
+  <div class="panel-head">
+    <h3>Audit log</h3>
+    <span class="sub">{{with .Host}}{{.}} · {{end}}latest {{len .Entries}} events</span>
+  </div>
+  <table>
+    <thead><tr><th>Time</th><th>User</th><th>Action</th><th>Stack</th><th>Detail</th></tr></thead>
+    <tbody>
+      {{- range .Entries}}
+      <tr>
+        <td class="time">
+          <span class="time-rel">{{timeAgo .At}}</span>
+          <span class="sub">{{when .At}}</span>
+        </td>
+        <td class="user"><span class="avatar">{{.Initial}}</span>{{if .System}}<span class="muted">{{.User}}</span>{{else}}{{.User}}{{end}}</td>
+        <td><span class="pill {{.Tone}}"><span class="dot"></span>{{.Action}}</span></td>
+        <td>{{if .StackRemoved}}<code class="chip">{{.StackName}}</code>{{else if .StackName}}<a href="/stacks/{{.StackName}}"><code class="chip">{{.StackName}}</code></a>{{else}}<span class="muted">—</span>{{end}}</td>
+        <td class="detail">{{.Detail}}</td>
+      </tr>
+      {{- end}}
+    </tbody>
+  </table>
+</div>
 {{- else}}
 <p class="hint">No entries.</p>
 {{- end}}
