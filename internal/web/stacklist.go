@@ -168,10 +168,10 @@ func formatTimeAgo(d time.Duration) string {
 	case d < 365*24*time.Hour:
 		return fmt.Sprintf("%d days ago", int(d/(24*time.Hour)))
 	default:
-		if y := int(d / (365 * 24 * time.Hour)); y == 1 {
+		y := int(d / (365 * 24 * time.Hour))
+		if y == 1 {
 			return "1 year ago"
-		} else {
-			return fmt.Sprintf("%d years ago", y)
 		}
+		return fmt.Sprintf("%d years ago", y)
 	}
 }
