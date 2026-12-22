@@ -38,6 +38,7 @@ optional setting, commented.
 | `STACKBELAY_LISTEN` | listen address, default `:8080` |
 | `STACKBELAY_SESSION_TTL` | session lifetime, default `12h` |
 | `STACKBELAY_ALLOW_INSECURE_HTTP` | accept logins over plain HTTP (testing only), default `false` |
+| `STACKBELAY_PROXY_TRUSTED_IPS` | comma-separated IPs/CIDRs whose PROXY protocol headers (v1/v2/v2-ssl) are trusted, e.g. `10.0.0.0/8,172.16.0.0/12`; empty (default): PROXY headers are ignored. Set this to the reverse proxy's address when running behind Traefik/HAProxy/nginx with PROXY protocol enabled |
 | `STACKBELAY_WORKER_IMAGE` | image for worker containers, default: the manager's own image |
 | `STACKBELAY_JOB_TIMEOUT` | hard limit for one job, e.g. `72h`, default `48h`; a job running longer is stopped (the stack is restarted as after any failure) |
 | `STACKBELAY_MAX_JOBS` | jobs running at the same time across all stacks (disk and network load), default `3` |

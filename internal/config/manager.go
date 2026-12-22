@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -26,6 +27,12 @@ type Manager struct {
 	// AllowInsecureHTTP permits login over plain HTTP (no reverse proxy
 	// with TLS in front). STACKBELAY_ALLOW_INSECURE_HTTP, default false.
 	AllowInsecureHTTP bool
+	// ProxyTrustedIPs are CIDR ranges whose PROXY protocol headers are
+	// trusted (STACKBELAY_PROXY_TRUSTED_IPS, comma-separated, issue #62).
+	// Empty: PROXY headers are ignored (connections use their direct
+	// address). Set: connections from these ranges may send PROXY headers
+	// (v1/v2/v2-ssl, auto-detected); all others are ignored.
+	ProxyTrustedIPs []net.IPNet
 	// WorkerImage is the image for worker containers
 	// (STACKBELAY_WORKER_IMAGE). Empty means: the manager's own image.
 	WorkerImage string
@@ -190,6 +197,9 @@ func LoadManager(getenv func(string) string, readFile func(string) ([]byte, erro
 		}
 		c.AllowInsecureHTTP = b
 	}
+	if v := getenv("STACKBELAY_PROXY_TRUSTED_IPS"); v != "" {
+		c.ProxyTrustedIPs, errs = parseTrustedIPs(v, errs)
+	}
 
 	c.TimeZone = time.Local
 	if tz := strings.TrimPrefix(getenv("TZ"), ":"); tz != "" {
@@ -279,4 +289,37 @@ func smallCount(getenv func(string) string, name string, def int, errs []error) 
 		return def, append(errs, fmt.Errorf("%s: invalid value %q (1 to 32)", name, v))
 	}
 	return n, errs
+}
+
+// parseTrustedIPs parses STACKBELAY_PROXY_TRUSTED_IPS: a comma-separated
+// list of IP addresses or CIDR ranges (e.g. "10.0.0.0/8,172.16.0.0/12").
+// Plain IPs are treated as /32 (or /128 for IPv6).
+func parseTrustedIPs(v string, errs []error) ([]net.IPNet, []error) {
+	var out []net.IPNet
+	for _, s := range strings.Split(v, ",") {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if strings.Contains(s, "/") {
+			_, ipnet, err := net.ParseCIDR(s)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("STACKBELAY_PROXY_TRUSTED_IPS: invalid CIDR %q: %w", s, err))
+				continue
+			}
+			out = append(out, *ipnet)
+		} else {
+			ip := net.ParseIP(s)
+			if ip == nil {
+				errs = append(errs, fmt.Errorf("STACKBELAY_PROXY_TRUSTED_IPS: invalid IP %q", s))
+				continue
+			}
+			bits := 32
+			if ip.To4() == nil {
+				bits = 128
+			}
+			out = append(out, net.IPNet{IP: ip, Mask: net.CIDRMask(bits, bits)})
+		}
+	}
+	return out, errs
 }

@@ -195,3 +195,39 @@ func TestLoadManagerHeartbeat(t *testing.T) {
 		}
 	}
 }
+
+func TestParseTrustedIPs(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		value   string
+		want    int // number of parsed networks
+		wantErr bool
+	}{
+		{"empty", "", 0, false},
+		{"single IP", "10.0.0.1", 1, false},
+		{"single CIDR", "10.0.0.0/8", 1, false},
+		{"multiple", "10.0.0.0/8, 172.16.0.0/12, 192.168.1.1", 3, false},
+		{"IPv6", "::1, fd00::/8", 2, false},
+		{"spaces", "  10.0.0.0/8 , 172.16.0.0/12  ", 2, false},
+		{"invalid IP", "not-an-ip", 0, true},
+		{"invalid CIDR", "10.0.0.0/33", 0, true},
+		{"mixed valid+invalid", "10.0.0.0/8, bad", 1, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var errs []error
+			got, errs := parseTrustedIPs(tt.value, errs)
+			if tt.wantErr && len(errs) == 0 {
+				t.Error("expected error, got none")
+			}
+			if !tt.wantErr && len(errs) > 0 {
+				t.Errorf("unexpected errors: %v", errs)
+			}
+			if len(got) != tt.want {
+				t.Errorf("got %d networks, want %d", len(got), tt.want)
+			}
+		})
+	}
+}

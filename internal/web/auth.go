@@ -61,13 +61,14 @@ func (s *Server) cookieName() string {
 	return cookieInsecure
 }
 
-// isHTTPS reports whether the client connection is HTTPS, directly or via a
-// TLS-terminating reverse proxy (X-Forwarded-Proto). The header can be
-// forged by a client talking plain HTTP, but then the Secure cookie is not
+// isHTTPS reports whether the client connection is HTTPS: directly (r.TLS),
+// via a trusted PROXY protocol v2 header with the SSL TLV set (issue #62),
+// or via a TLS-terminating reverse proxy (X-Forwarded-Proto). The header can
+// be forged by a client talking plain HTTP, but then the Secure cookie is not
 // sent back over plain HTTP, so no usable session results; the check is a
 // guard against misconfiguration.
 func isHTTPS(r *http.Request) bool {
-	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	return r.TLS != nil || proxySSL(r) || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
 // loadSession attaches the session and user to the request context if the

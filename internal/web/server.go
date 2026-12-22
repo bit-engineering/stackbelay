@@ -168,6 +168,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	r.Use(middleware.Recoverer) // a panicking handler returns 500 instead of killing the process
 	r.Use(s.logRequests)
 	r.Use(securityHeaders)
+	r.Use(proxyProto) // PROXY protocol v2 SSL state (issue #62)
 
 	r.Get("/healthz", s.healthz)
 	r.Handle("/static/*", staticHandler(assets))

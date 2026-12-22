@@ -43,6 +43,7 @@ Environment variables only.
 | `STACKBELAY_LISTEN` | listen address, default `:8080` |
 | `STACKBELAY_SESSION_TTL` | session lifetime, default `12h` |
 | `STACKBELAY_ALLOW_INSECURE_HTTP` | accept logins over plain HTTP (testing without TLS proxy), default `false` |
+| `STACKBELAY_PROXY_TRUSTED_IPS` | comma-separated IPs/CIDRs whose PROXY protocol headers (v1/v2/v2-ssl) are trusted, e.g. `10.0.0.0/8,172.16.0.0/12`; empty: PROXY headers are ignored (issue #62), see "PROXY protocol" |
 | `STACKBELAY_WORKER_IMAGE` | image for workers, default: the manager's own image (required outside a container) |
 | `STACKBELAY_MAX_JOBS` | jobs running at the same time across all stacks, default `3` |
 | `STACKBELAY_MAX_DOWNTIMES` | jobs that may keep a stack stopped at the same time, default `1`, see "Downtime slots" |
@@ -841,6 +842,25 @@ setting the links and routes do not exist.
   keystrokes and output are not recorded.
 - The shell page alone allows inline styles (xterm.js); scripts stay
   same-origin.
+
+## PROXY protocol
+
+The manager auto-detects [PROXY protocol](https://www.haproxy.org/download/2.8/doc/proxy-protocol.txt)
+headers (v1, v2, v2-ssl) on every connection (issue #62), so it works
+both behind a reverse proxy that sends them and with direct connections,
+without configuration changes.
+
+- `STACKBELAY_PROXY_TRUSTED_IPS` lists the IPs/CIDRs whose PROXY headers
+  are trusted (e.g. the reverse proxy's address). Empty (default):
+  PROXY headers from everyone are ignored — the connection's direct
+  address is used.
+- Trusted connections: the PROXY header's source address becomes the
+  client address (`r.RemoteAddr`), used in audit logs and rate
+  limiting. A v2 SSL TLV (`PP2_CLIENT_SSL`) marks the connection as
+  HTTPS in `isHTTPS()`.
+- Untrusted connections: accepted, but any PROXY header is ignored.
+- Implemented with `github.com/pires/go-proxyproto`; the listener
+  policy is `USE` for trusted IPs, `IGNORE` for all others.
 
 ## Notifications
 

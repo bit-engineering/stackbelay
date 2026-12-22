@@ -20,6 +20,8 @@ import (
 	"time"
 	_ "time/tzdata" // embeds the time zone database: TZ (schedules) works without /usr/share/zoneinfo
 
+	"github.com/pires/go-proxyproto"
+
 	"github.com/bit-engineering/stackbelay/internal/auth"
 	"github.com/bit-engineering/stackbelay/internal/buildinfo"
 	"github.com/bit-engineering/stackbelay/internal/config"
@@ -158,6 +160,9 @@ func run(ctx context.Context, getenv func(string) string, readFile func(string) 
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		// No WriteTimeout: live log streams (SSE) stay open for long.
+		// Store the connection in the request context for the PROXY
+		// protocol middleware (issue #62).
+		ConnContext: web.ConnContext,
 	}
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", cfg.ListenAddr)
@@ -165,7 +170,17 @@ func run(ctx context.Context, getenv func(string) string, readFile func(string) 
 		log.Error("starting manager", "error", err)
 		return 1
 	}
+	// Wrap the listener for PROXY protocol auto-detection (issue #62).
+	// Connections from trusted IPs may send PROXY headers (v1/v2/v2-ssl);
+	// all others are accepted but their PROXY headers are ignored.
+	ln = &proxyproto.Listener{
+		Listener:   ln,
+		ConnPolicy: proxyPolicy(cfg.ProxyTrustedIPs, log),
+	}
 	log.Info("manager listening", "version", buildinfo.Version, "addr", ln.Addr().String(), "stacks_root", cfg.StacksRoot, "data_dir", cfg.DataDir)
+	if len(cfg.ProxyTrustedIPs) > 0 {
+		log.Info("PROXY protocol trusted IPs configured", "count", len(cfg.ProxyTrustedIPs))
+	}
 	if cfg.AllowInsecureHTTP {
 		log.Warn("STACKBELAY_ALLOW_INSECURE_HTTP is set: logins over plain HTTP are accepted; use a TLS reverse proxy in production")
 	}
@@ -362,6 +377,26 @@ func cleanupSessions(ctx context.Context, st *store.Store, log *slog.Logger) {
 				log.Info("deleted expired sessions", "count", n)
 			}
 		}
+	}
+}
+
+// proxyPolicy returns a ConnPolicyFunc for the PROXY protocol listener
+// (issue #62). Connections from trusted IPs may send PROXY headers (USE:
+// parsed if present, not required); all other connections are accepted but
+// their PROXY headers are ignored (IGNORE). An empty trusted list ignores
+// PROXY headers from everyone.
+func proxyPolicy(trusted []net.IPNet, log *slog.Logger) proxyproto.ConnPolicyFunc {
+	return func(opts proxyproto.ConnPolicyOptions) (proxyproto.Policy, error) {
+		upstream, ok := opts.Upstream.(*net.TCPAddr)
+		if !ok {
+			return proxyproto.IGNORE, nil
+		}
+		for _, ipnet := range trusted {
+			if ipnet.Contains(upstream.IP) {
+				return proxyproto.USE, nil
+			}
+		}
+		return proxyproto.IGNORE, nil
 	}
 }
 
