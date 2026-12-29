@@ -6,9 +6,6 @@
 Binding: read [docs/CODING-STYLE.md](docs/CODING-STYLE.md) before writing or reviewing code, before committing, before pushing, and before filing or closing issues. Not sure which doc you need? [docs/README.md](docs/README.md) is the router.
 
 workflow: dev-main
-<!-- migration pending: stackbelay still develops on master with direct
-     pushes; the branch + CI switch to dev-main is a separate step
-     (adoption issue, not yet created) -->
 
 ## Synced from conventions — [sync] pointers (diffed by scripts/conventions-sync.sh, patch suggested)
 

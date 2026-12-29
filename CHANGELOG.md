@@ -8,6 +8,11 @@ All notable changes to StackBelay. The format is based on
 
 ### Changed
 
+- **Conventions v0.1.0 adopted** (#75): process docs, shared skills and the
+  sync tool copied from bit-engineering/conventions; `AGENTS.md` manifest
+  added; workflow migrated to dev-main (`main` + `dev` branches, CI on dev
+  pushes).
+
 - **Restores start the image versions from backup time by default**: the
   restore page now preselects the pinned versions for every restore, not
   only for snapshots of another host. Starting with the tags from
