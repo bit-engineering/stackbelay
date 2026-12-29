@@ -436,13 +436,24 @@ func executeStack(ctx context.Context, p *jobs.Pipeline, spec jobs.Spec, jobDir 
 		if jobDir == "" {
 			return errors.New("compose-apply only runs from a job directory (worker run)")
 		}
-		content, err := readComposeNew(jobDir, spec.ComposeSHA256)
-		if err != nil {
-			return err
+		var content, envContent []byte
+		var err error
+		if spec.ComposeSHA256 != "" {
+			if content, err = readJobFile(jobDir, jobs.ComposeNewFile, spec.ComposeSHA256); err != nil {
+				return err
+			}
+		}
+		if spec.EnvSHA256 != "" {
+			if envContent, err = readJobFile(jobDir, jobs.EnvNewFile, spec.EnvSHA256); err != nil {
+				return err
+			}
 		}
 		res, err := p.ComposeApply(ctx, stack, jobs.ComposeApplyOptions{
-			Content: content, BaseSHA256: spec.ComposeBaseSHA256, Backup: !spec.NoBackup, CarryOver: spec.CarryOverJobs,
-			PreviousCopy: filepath.Join(jobDir, jobs.ComposePreviousFile),
+			Content: content, BaseSHA256: spec.ComposeBaseSHA256,
+			EnvContent: envContent, EnvBaseSHA256: spec.EnvBaseSHA256,
+			Backup: !spec.NoBackup, CarryOver: spec.CarryOverJobs,
+			PreviousCopy:    filepath.Join(jobDir, jobs.ComposePreviousFile),
+			EnvPreviousCopy: filepath.Join(jobDir, jobs.EnvPreviousFile),
 		})
 		recordChange(status, res)
 		return err
@@ -495,20 +506,20 @@ func recordChange(status *jobs.Status, res jobs.ChangeResult) {
 	status.ImagesChanged, status.ReplacedImages = res.ImagesChanged, res.ReplacedImages
 }
 
-// readComposeNew reads the new compose file of a compose-apply job from its
-// job directory and checks it against the checksum in the spec.
-func readComposeNew(jobDir, wantSHA256 string) ([]byte, error) {
-	f, err := os.Open(filepath.Join(jobDir, jobs.ComposeNewFile)) //nolint:gosec // G304: fixed name in the job directory
+// readJobFile reads a new file of a compose-apply job from its job
+// directory and checks it against the checksum in the spec.
+func readJobFile(jobDir, name, wantSHA256 string) ([]byte, error) {
+	f, err := os.Open(filepath.Join(jobDir, name)) //nolint:gosec // G304: fixed name in the job directory
 	if err != nil {
-		return nil, fmt.Errorf("reading the new compose file: %w", err)
+		return nil, fmt.Errorf("reading the new file %s: %w", name, err)
 	}
 	defer f.Close()
 	content, err := io.ReadAll(io.LimitReader(f, jobs.MaxComposeBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("reading the new compose file: %w", err)
+		return nil, fmt.Errorf("reading the new file %s: %w", name, err)
 	}
 	if len(content) > jobs.MaxComposeBytes || jobs.SHA256Hex(content) != wantSHA256 {
-		return nil, errors.New("the new compose file does not match the job (size or checksum)")
+		return nil, fmt.Errorf("the new file %s does not match the job (size or checksum)", name)
 	}
 	return content, nil
 }

@@ -30,6 +30,16 @@ All notable changes to StackBelay. The format is based on
 
 ### Added
 
+- **Compose editor: the stack's `.env`** (#71): the Compose tab now edits
+  the main compose file and the `.env` next to it, one tab per file, and
+  applies all changed files in one job (one backup, one start, one
+  rollback). A `.env` that does not exist yet is created on apply (mode
+  0600); leaving its editor empty changes nothing. Validation runs
+  `docker compose config` against the new pair (the new `.env` as
+  `--env-file`), so `${VAR}` interpolation is checked against what will be
+  applied. Conflicts are reported per file, and a failed write restores
+  the files already written.
+
 - **Overview** (#52): the start page is now called Overview and shows
   what needs attention at the top (failed or stale backups, no repository
   or schedule, degraded or stopped stacks, incomplete restores, available

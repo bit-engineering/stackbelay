@@ -1,27 +1,53 @@
+{{define "head"}}
+  <script src="{{asset "compose.js"}}" defer></script>
+{{end}}
+
 {{define "content"}}
-{{- with .Data}}
+{{- with .Data}}{{$tab := .}}
 {{template "stack-header" .}}
 
 {{- with .Unavailable}}
 <p class="error">{{.}}</p>
 {{- else}}
 <section>
-  <p class="hint">Editing <code>{{.FileName}}</code>, the stack's main compose file. A compose file can mount any host path
+  <p class="hint">Editing the stack's files: its main compose file and <code>.env</code>, which
+    <code>docker compose</code> reads for variable interpolation. A compose file can mount any host path
     and run privileged containers, so this is equivalent to root on the host: only administrators may change it.</p>
-  <p class="hint">Applying validates the file with <code>docker compose config</code>, then runs a job:
-    {{- if .HasRepo}} back up the stack, write the file, start the services that were running (and new ones), and
+  <p class="hint">Applying validates the result with <code>docker compose config</code>, then runs one job for all
+    changed files:
+    {{- if .HasRepo}} back up the stack, write the files, start the services that were running (and new ones), and
     <strong>roll back</strong> to the backup if they do not come up within 5 minutes.
-    {{- else}} write the file and start the services. The stack has no repository: <strong>no backup and no rollback</strong>.
-    {{- end}} A stopped stack only gets the new file.</p>
+    {{- else}} write the files and start the services. The stack has no repository: <strong>no backup and no rollback</strong>.
+    {{- end}} A stopped stack only gets the new files.</p>
   {{- with .Problem}}<p class="error" role="alert">{{.}}</p>{{end}}
-  {{- /* The line break after <textarea> is dropped by the browser, so a
-         file that starts with an empty line keeps it. */}}
   <form method="post" action="/stacks/{{.Stack.Name}}/compose" data-busy="Validating…">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <input type="hidden" name="base_sha256" value="{{.BaseSHA256}}">
-    <textarea class="code" name="content" aria-label="{{.FileName}}" spellcheck="false" autocomplete="off"
-              autocapitalize="off" wrap="off" rows="30">
-{{.Content}}</textarea>
+    <input type="hidden" name="active_tab" value="{{$tab.Active}}" data-active-tab>
+    <div class="file-tabs" role="tablist" aria-label="Edited files">
+      {{- range $f := .Files}}
+      <button type="button" role="tab" id="tab-{{$f.Key}}" aria-controls="panel-{{$f.Key}}"
+              aria-selected="{{if eq $f.Key $tab.Active}}true{{else}}false{{end}}"
+              class="file-tab{{if $f.Changed}} dirty{{end}}{{if $f.Problem}} has-problem{{end}}"
+              data-file-tab="{{$f.Key}}">{{$f.Name}}<span class="dirty-dot" title="changed"{{if not $f.Changed}} hidden{{end}}></span></button>
+      {{- end}}
+    </div>
+    {{- range $f := .Files}}
+    <div class="file-panel" role="tabpanel" id="panel-{{$f.Key}}" aria-labelledby="tab-{{$f.Key}}"
+         data-file-panel="{{$f.Key}}">
+      {{- with $f.Unavailable}}
+      <p class="error">{{.}}</p>
+      {{- else}}
+      <input type="hidden" name="base_{{$f.Key}}" value="{{$f.BaseSHA256}}">
+      {{- with $f.Problem}}<p class="error" role="alert">{{.}}</p>{{end}}
+      {{- /* The line break after <textarea> is dropped by the browser, so a
+             file that starts with an empty line keeps it. */}}
+      <textarea class="code" name="content_{{$f.Key}}" aria-label="{{$f.Name}}" spellcheck="false" autocomplete="off"
+                autocapitalize="off" wrap="off" rows="30"{{if not $f.Exists}}
+                placeholder="# not existing yet – type content here to create the file on apply"{{end}}>
+{{$f.Content}}</textarea>
+      {{- end}}
+    </div>
+    {{- end}}
     {{- if not .HasRepo}}
     <label class="check"><input type="checkbox" name="confirm_no_backup" required>
       I understand: no backup and no rollback.</label>

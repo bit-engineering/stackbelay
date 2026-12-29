@@ -598,16 +598,21 @@ func TestUpdateRepositoryHandling(t *testing.T) {
 	}
 }
 
-// A compose-apply job gets its new file in the job directory and the
+// A compose-apply job gets its new files in the job directory and the
 // checksums in the spec.
 func TestComposeApplyHandoff(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	content := []byte("services: {}\n")
+	envContent := []byte("TAG=1\n")
 	sum := jobs.SHA256Hex(content)
 	base := jobs.SHA256Hex([]byte("old"))
+	envSum := jobs.SHA256Hex(envContent)
+	envBase := jobs.SHA256Hex([]byte("OLD=1\n"))
 	j, err := e.d.Submit(ctx, store.Job{StackID: e.web, Type: jobs.TypeComposeApply, Trigger: store.TriggerManual,
-		ComposeContent: content, Options: store.JobOptions{ComposeFile: "compose.yml", ComposeSHA256: sum, ComposeBaseSHA256: base}})
+		ComposeContent: content, EnvContent: envContent,
+		Options: store.JobOptions{ComposeFile: "compose.yml", ComposeSHA256: sum, ComposeBaseSHA256: base,
+			EnvSHA256: envSum, EnvBaseSHA256: envBase}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -619,12 +624,17 @@ func TestComposeApplyHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if spec.ComposeSHA256 != sum || spec.ComposeBaseSHA256 != base || spec.NoBackup {
+	if spec.ComposeSHA256 != sum || spec.ComposeBaseSHA256 != base ||
+		spec.EnvSHA256 != envSum || spec.EnvBaseSHA256 != envBase || spec.NoBackup {
 		t.Fatalf("spec %+v", spec)
 	}
 	got, err := os.ReadFile(filepath.Join(e.jobsDir, j.ID, jobs.ComposeNewFile))
 	if err != nil || string(got) != string(content) {
 		t.Fatalf("compose.new %q, %v", got, err)
+	}
+	got, err = os.ReadFile(filepath.Join(e.jobsDir, j.ID, jobs.EnvNewFile))
+	if err != nil || string(got) != string(envContent) {
+		t.Fatalf("env.new %q, %v", got, err)
 	}
 
 	// Without repository only with confirmation (like an update).

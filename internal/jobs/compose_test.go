@@ -2,6 +2,8 @@ package jobs
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -202,12 +204,252 @@ func TestServicesAfterEdit(t *testing.T) {
 
 func TestComposeApplyRejectsBadSize(t *testing.T) {
 	e := newEnv(t)
-	for _, content := range [][]byte{nil, make([]byte, MaxComposeBytes+1)} {
-		if _, err := e.p.ComposeApply(context.Background(), e.stack, ComposeApplyOptions{Content: content}); err == nil {
-			t.Errorf("%d bytes accepted", len(content))
+	for _, opts := range []ComposeApplyOptions{
+		{Content: nil},
+		{Content: make([]byte, MaxComposeBytes+1)},
+		{EnvContent: make([]byte, MaxComposeBytes+1)},
+	} {
+		if _, err := e.p.ComposeApply(context.Background(), e.stack, opts); err == nil {
+			t.Errorf("options %+v accepted", opts)
 		}
 	}
 	if len(e.calls.list()) != 0 {
 		t.Fatal("stack touched")
+	}
+}
+
+// envOpts returns options that apply only a new .env to e's stack; the
+// base checksum is that of the current .env, or "" when there is none.
+func envOpts(t *testing.T, e *env, content string, backup bool) ComposeApplyOptions {
+	t.Helper()
+	current, existed, err := readStackEnv(filepath.Join(e.stack.Dir, ".env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var base string
+	if existed {
+		base = SHA256Hex(current)
+	}
+	return ComposeApplyOptions{EnvContent: []byte(content), EnvBaseSHA256: base, Backup: backup,
+		EnvPreviousCopy: filepath.Join(t.TempDir(), "env.previous")}
+}
+
+func readEnv(t *testing.T, e *env) (string, bool) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(e.stack.Dir, ".env"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b), true
+}
+
+// Only the .env changes (issue #71): the compose file stays untouched and
+// the running services are recreated with the new environment.
+func TestComposeApplyEnvOnly(t *testing.T) {
+	e := newEnv(t)
+	if err := os.WriteFile(filepath.Join(e.stack.Dir, ".env"), []byte("TAG=old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	original := readCompose(t, e)
+	opts := envOpts(t, e, "TAG=new\n", true)
+	res, err := e.p.ComposeApply(context.Background(), e.stack, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Snapshot != "snap-final" || res.RolledBack {
+		t.Fatalf("result %+v", res)
+	}
+	if got := readCompose(t, e); got != original {
+		t.Fatalf("compose file changed: %q", got)
+	}
+	if got, ok := readEnv(t, e); !ok || got != "TAG=new\n" {
+		t.Fatalf(".env %q, %v", got, ok)
+	}
+	if prev, _ := os.ReadFile(opts.EnvPreviousCopy); string(prev) != "TAG=old\n" {
+		t.Errorf("previous env copy %q", prev)
+	}
+	assertCalls(t, e.calls.list(), []string{
+		"restic.CheckRepo", "docker.Services",
+		"restic.Backup tag=pre-stop parent= host=host-a", "docker.Stop",
+		"restic.Backup tag=final parent=snap-pre-stop host=host-a",
+		"docker.Services", // services of the new files
+		"docker.Up app,db,never",
+		"docker.WaitHealthy",
+		"docker.Services", // images after the change
+	})
+}
+
+// A .env that did not exist when the editor opened (base "") is created
+// with mode 0600.
+func TestComposeApplyCreateEnv(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.p.ComposeApply(context.Background(), e.stack,
+		ComposeApplyOptions{EnvContent: []byte("TAG=new\n"), Backup: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := readEnv(t, e); !ok || got != "TAG=new\n" {
+		t.Fatalf(".env %q, %v", got, ok)
+	}
+	if info, _ := os.Stat(filepath.Join(e.stack.Dir, ".env")); info.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v, want 0600", info.Mode().Perm())
+	}
+}
+
+func TestComposeApplyRefusesCreatedEnv(t *testing.T) {
+	e := newEnv(t)
+	// The editor saw no .env (base ""), but one exists by now.
+	if err := os.WriteFile(filepath.Join(e.stack.Dir, ".env"), []byte("TAG=other\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.p.ComposeApply(context.Background(), e.stack,
+		ComposeApplyOptions{EnvContent: []byte("TAG=new\n"), Backup: true})
+	if err == nil || !strings.Contains(err.Error(), ".env was created after it was opened") {
+		t.Fatalf("err = %v", err)
+	}
+	if got, _ := readEnv(t, e); got != "TAG=other\n" {
+		t.Fatalf(".env %q", got)
+	}
+	assertCalls(t, e.calls.list(), []string{"restic.CheckRepo", "docker.Services"})
+}
+
+func TestComposeApplyRefusesChangedEnv(t *testing.T) {
+	e := newEnv(t)
+	if err := os.WriteFile(filepath.Join(e.stack.Dir, ".env"), []byte("TAG=old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts := envOpts(t, e, "TAG=new\n", true)
+	if err := os.WriteFile(filepath.Join(e.stack.Dir, ".env"), []byte("TAG=other\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.p.ComposeApply(context.Background(), e.stack, opts)
+	if err == nil || !strings.Contains(err.Error(), ".env was changed after it was opened") {
+		t.Fatalf("err = %v", err)
+	}
+	if got, _ := readEnv(t, e); got != "TAG=other\n" {
+		t.Fatalf(".env %q", got)
+	}
+}
+
+// Both files change together: one job writes both and starts the stack
+// once.
+func TestComposeApplyBothFiles(t *testing.T) {
+	e := newEnv(t)
+	if err := os.WriteFile(filepath.Join(e.stack.Dir, ".env"), []byte("TAG=old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	composeCurrent, _ := os.ReadFile(e.stack.ComposeFile)
+	opts := envOpts(t, e, "TAG=new\n", true)
+	opts.Content = []byte(newCompose)
+	opts.BaseSHA256 = SHA256Hex(composeCurrent)
+	if _, err := e.p.ComposeApply(context.Background(), e.stack, opts); err != nil {
+		t.Fatal(err)
+	}
+	if got := readCompose(t, e); got != newCompose {
+		t.Fatalf("compose file %q", got)
+	}
+	if got, ok := readEnv(t, e); !ok || got != "TAG=new\n" {
+		t.Fatalf(".env %q, %v", got, ok)
+	}
+}
+
+func TestReadStackEnv(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".env")
+	// Missing.
+	if c, existed, err := readStackEnv(path); err != nil || existed || c != nil {
+		t.Fatalf("missing: %q %v %v", c, existed, err)
+	}
+	// Regular file.
+	if err := os.WriteFile(path, []byte("A=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if c, existed, err := readStackEnv(path); err != nil || !existed || string(c) != "A=1\n" {
+		t.Fatalf("regular: %q %v %v", c, existed, err)
+	}
+	// A symlink counts as existing without content, so the checksum
+	// comparison fails and the job refuses it.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "elsewhere"), path); err != nil {
+		t.Fatal(err)
+	}
+	if c, existed, err := readStackEnv(path); err != nil || !existed || c != nil {
+		t.Fatalf("symlink: %q %v %v", c, existed, err)
+	}
+}
+
+func TestWriteStackEnv(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".env")
+	// Create a missing file with mode 0600.
+	if err := writeStackEnv(path, []byte("A=1\n"), false); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "A=1\n" {
+		t.Fatalf("content %q", b)
+	}
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v, want 0600", info.Mode().Perm())
+	}
+	// A create refuses a path that appeared in the meantime (O_EXCL).
+	if err := writeStackEnv(path, []byte("B=2\n"), false); err == nil {
+		t.Fatal("create over an existing file accepted")
+	}
+	// A replace keeps the mode.
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeStackEnv(path, []byte("B=2\n"), true); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "B=2\n" {
+		t.Fatalf("content %q", b)
+	}
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o640 {
+		t.Errorf("mode %v, want 0640", info.Mode().Perm())
+	}
+	// A symlink is refused, for a replace and for a create.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "elsewhere"), path); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeStackEnv(path, []byte("C=3\n"), true); err == nil {
+		t.Fatal("replace of a symlink accepted")
+	}
+	if err := writeStackEnv(path, []byte("C=3\n"), false); err == nil {
+		t.Fatal("create over a symlink accepted")
+	}
+}
+
+// A failed apply restores the files it already wrote: the replaced file
+// gets its old content back, a created file is removed.
+func TestRestoreWrittenFiles(t *testing.T) {
+	dir := t.TempDir()
+	existing := filepath.Join(dir, "compose.yml")
+	created := filepath.Join(dir, ".env")
+	if err := os.WriteFile(existing, []byte("old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceFile(existing, []byte("new\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeStackEnv(created, []byte("A=1\n"), false); err != nil {
+		t.Fatal(err)
+	}
+	written := []writtenFile{{existing, []byte("old\n"), true}, {created, nil, false}}
+	if err := restoreWrittenFiles(written); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(existing); string(b) != "old\n" {
+		t.Fatalf("compose file %q", b)
+	}
+	if _, err := os.Lstat(created); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf(".env still exists: %v", err)
 	}
 }

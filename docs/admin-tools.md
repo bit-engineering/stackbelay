@@ -5,20 +5,25 @@ as powerful as root on the host.
 
 ## Compose editor
 
-![Compose tab](images/compose-editor.png)
+The stack's **Compose** tab edits its files: the main compose file (not
+overrides) and the `.env` next to it, which `docker compose` reads for
+variable interpolation (issue #71). One tab per file; **Validate and
+apply** applies all changed files in one job:
 
-The stack's **Compose** tab edits its main compose file (not overrides or
-`.env`). **Validate and apply**:
-
-1. validates the new file with `docker compose config` before anything
-   changes;
-2. backs up the stack (with a repository), stops it, replaces the file and
+1. validates the result with `docker compose config` before anything
+   changes — a new `.env` is passed as `--env-file`, so `${VAR}`
+   interpolation is checked against what will be applied, not against the
+   old file on disk;
+2. backs up the stack (with a repository), stops it, writes the files and
    starts the services again;
-3. rolls back to the backup if they do not come up.
+3. rolls back to the backup if they do not come up (the snapshot covers
+   the whole stack directory, `.env` included).
 
-If someone changed the file since you opened it, the apply is refused and
-your text is kept. Without a repository the change needs the confirmation
-"no backup and no rollback".
+A `.env` that does not exist yet can be created: type its content and
+apply (the file is created with mode 0600); leaving its editor empty
+changes nothing. If someone changed a file since you opened it, the apply
+is refused and your text is kept. Without a repository the change needs
+the confirmation "no backup and no rollback".
 
 ## Container shell
 

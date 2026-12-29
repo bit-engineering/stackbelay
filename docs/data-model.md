@@ -109,9 +109,11 @@ CREATE INDEX jobs_stack_state ON jobs(stack_id, state);
 --   CHECK ((stack_id IS NULL) = (type = 'cleanup'))
 --   UNIQUE INDEX jobs_one_running_host ON jobs(state) WHERE state = 'running' AND stack_id IS NULL
 
-CREATE TABLE job_compose (                -- migration 0007
-  job_id  TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
-  content BLOB NOT NULL                     -- new compose file of a compose-apply job
+CREATE TABLE job_files (                 -- migration 0024, was job_compose (0007)
+  job_id  TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  name    TEXT NOT NULL,                   -- "compose" (main compose file) or "env" (.env)
+  content BLOB NOT NULL,                   -- new content of a compose-apply job
+  PRIMARY KEY (job_id, name)
 ) STRICT;
 
 CREATE TABLE meta (                       -- migration 0004
@@ -207,7 +209,7 @@ CREATE TABLE notify_events (              -- migration 0019, rebuilt by 0023: ou
   `ClaimNextJob`'s rule (claims are `BEGIN IMMEDIATE`, so serialized). Host
   schedules (`stack_id` NULL) queue them.
 - A migration that rebuilds `jobs` (SQLite cannot change constraints in
-  place) must save and rebuild `job_compose` first: dropping `jobs` with
+  place) must save and rebuild `job_files` first: dropping `jobs` with
   foreign keys on deletes its rows through `ON DELETE CASCADE` (see
   migration 0011).
 - Job logs live in files (`/data/jobs/<id>/log.txt`), not in the DB.

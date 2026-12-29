@@ -32,9 +32,13 @@ const (
 	ContainerLogsFile = "container-logs.txt"
 	// ComposeNewFile is the new compose file of a compose-apply job
 	// (written by the manager); ComposePreviousFile the replaced one
-	// (written by the worker, for a manual revert).
+	// (written by the worker, for a manual revert). EnvNewFile and
+	// EnvPreviousFile are the same for the stack's .env (issue #71), which
+	// the editor can also change or create.
 	ComposeNewFile      = "compose.new"
 	ComposePreviousFile = "compose.previous"
+	EnvNewFile          = "env.new"
+	EnvPreviousFile     = "env.previous"
 )
 
 // Limits of the cleanup options in a spec (it is at most maxSpecBytes).
@@ -152,9 +156,14 @@ type Spec struct {
 	KeepImages       []string `json:"keep_images,omitempty"`
 
 	// Compose-apply options: SHA-256 (hex) of the new content (in
-	// ComposeNewFile) and of the file the editor started from.
+	// ComposeNewFile / EnvNewFile) and of the file the editor started
+	// from. The .env is optional; an empty EnvBaseSHA256 means it did not
+	// exist when the editor opened (the job creates it). At least one of
+	// the two files is part of the job.
 	ComposeSHA256     string `json:"compose_sha256,omitempty"`
 	ComposeBaseSHA256 string `json:"compose_base_sha256,omitempty"`
+	EnvSHA256         string `json:"env_sha256,omitempty"`
+	EnvBaseSHA256     string `json:"env_base_sha256,omitempty"`
 
 	// Informational, for a manager that has to rebuild its job list from
 	// the job directories (after restoring its own stack). The worker
@@ -196,7 +205,8 @@ func (s Spec) Validate() error {
 	if s.TagFallback && (s.Type != TypeRestore || !s.PinImages) {
 		return errors.New("the tag fallback needs a restore with pinned image versions")
 	}
-	if s.Type != TypeComposeApply && (s.ComposeSHA256 != "" || s.ComposeBaseSHA256 != "") {
+	if s.Type != TypeComposeApply && (s.ComposeSHA256 != "" || s.ComposeBaseSHA256 != "" ||
+		s.EnvSHA256 != "" || s.EnvBaseSHA256 != "") {
 		return errors.New("compose options set on a job that does not apply a compose file")
 	}
 	switch s.Type {
@@ -225,8 +235,10 @@ func (s Spec) Validate() error {
 		if s.CarryOverJobs != "" && !ValidCarryOver(s.CarryOverJobs) {
 			return fmt.Errorf("invalid carry-over directory %q", truncate(s.CarryOverJobs))
 		}
-		if s.Type == TypeComposeApply && (!sha256Pattern.MatchString(s.ComposeSHA256) || !sha256Pattern.MatchString(s.ComposeBaseSHA256)) {
-			return errors.New("invalid compose checksums")
+		if s.Type == TypeComposeApply {
+			if err := validateComposeApplyFiles(s); err != nil {
+				return err
+			}
 		}
 	case TypeCleanup:
 		if s.SnapshotID != "" || s.NoStart || s.PinImages ||
@@ -251,6 +263,27 @@ func (s Spec) Validate() error {
 		}
 	default:
 		return fmt.Errorf("unknown job type %q", truncate(string(s.Type)))
+	}
+	return nil
+}
+
+// validateComposeApplyFiles checks the file checksums of a compose-apply
+// spec: the main compose file and/or the stack's .env, each with the
+// SHA-256 of the new content and of the content the editor started from.
+// An empty EnvBaseSHA256 means the .env did not exist when the editor
+// opened (the job creates it); the compose file always exists.
+func validateComposeApplyFiles(s Spec) error {
+	compose := s.ComposeSHA256 != "" || s.ComposeBaseSHA256 != ""
+	env := s.EnvSHA256 != "" || s.EnvBaseSHA256 != ""
+	switch {
+	case !compose && !env:
+		return errors.New("a compose-apply without any file")
+	case compose && (!sha256Pattern.MatchString(s.ComposeSHA256) || !sha256Pattern.MatchString(s.ComposeBaseSHA256)):
+		return errors.New("invalid compose checksums")
+	case env && !sha256Pattern.MatchString(s.EnvSHA256):
+		return errors.New("invalid env checksum")
+	case env && s.EnvBaseSHA256 != "" && !sha256Pattern.MatchString(s.EnvBaseSHA256):
+		return errors.New("invalid env base checksum")
 	}
 	return nil
 }

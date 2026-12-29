@@ -64,7 +64,26 @@ func TestReadSpecObsoleteOnlyIfNew(t *testing.T) {
 func TestComposeApplySpecRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	want := Spec{ID: testJobID, Type: TypeComposeApply, Stack: "web", ComposeSHA256: strings.Repeat("a", 64),
-		ComposeBaseSHA256: strings.Repeat("b", 64), NoBackup: true}
+		ComposeBaseSHA256: strings.Repeat("b", 64), EnvSHA256: strings.Repeat("c", 64),
+		EnvBaseSHA256: strings.Repeat("d", 64), NoBackup: true}
+	if err := WriteSpec(dir, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadSpec(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want.Version = 1
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+// Only the .env changed (issue #71); an empty EnvBaseSHA256 means the file
+// did not exist when the editor opened and is created by the job.
+func TestComposeApplyEnvOnlySpecRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	want := Spec{ID: testJobID, Type: TypeComposeApply, Stack: "web", EnvSHA256: strings.Repeat("c", 64)}
 	if err := WriteSpec(dir, want); err != nil {
 		t.Fatal(err)
 	}
@@ -127,12 +146,17 @@ func TestReadSpecRejects(t *testing.T) {
 		{"no-backup on a restore", `{"version":1,"id":"` + testJobID + `","type":"restore","stack":"web","snapshot_id":"0123abcd","no_backup":true}`},
 		{"compose-apply without checksums", `{"version":1,"id":"` + testJobID + `","type":"compose-apply","stack":"web"}`},
 		{"compose checksum on an update", `{"version":1,"id":"` + testJobID + `","type":"update","stack":"web","compose_sha256":"` + strings.Repeat("a", 64) + `"}`},
+		{"env checksum on an update", `{"version":1,"id":"` + testJobID + `","type":"update","stack":"web","env_sha256":"` + strings.Repeat("a", 64) + `"}`},
 		{"compose-apply with bad checksum", `{"version":1,"id":"` + testJobID + `","type":"compose-apply","stack":"web","compose_sha256":"../x","compose_base_sha256":"` + strings.Repeat("a", 64) + `"}`},
+		{"compose-apply with bad env checksum", `{"version":1,"id":"` + testJobID + `","type":"compose-apply","stack":"web","env_sha256":"../x"}`},
+		{"compose-apply with env base but no env checksum", `{"version":1,"id":"` + testJobID + `","type":"compose-apply","stack":"web","env_base_sha256":"` + strings.Repeat("a", 64) + `"}`},
+		{"compose-apply with bad env base checksum", `{"version":1,"id":"` + testJobID + `","type":"compose-apply","stack":"web","env_sha256":"` + strings.Repeat("a", 64) + `","env_base_sha256":"../x"}`},
 		{"carry-over on a backup", `{"version":1,"id":"` + testJobID + `","type":"backup","stack":"web","carry_over_jobs":"data/jobs"}`},
 		{"start with snapshot", `{"version":1,"id":"` + testJobID + `","type":"start","stack":"web","snapshot_id":"0123abcd"}`},
 		{"restart with carry-over", `{"version":1,"id":"` + testJobID + `","type":"restart","stack":"web","carry_over_jobs":"data/jobs"}`},
 		{"restart without backup flag", `{"version":1,"id":"` + testJobID + `","type":"restart","stack":"web","no_backup":true}`},
 		{"start with compose checksum", `{"version":1,"id":"` + testJobID + `","type":"start","stack":"web","compose_sha256":"` + strings.Repeat("a", 64) + `"}`},
+		{"start with env checksum", `{"version":1,"id":"` + testJobID + `","type":"start","stack":"web","env_sha256":"` + strings.Repeat("a", 64) + `"}`},
 		{"cleanup with a stack", `{"version":1,"id":"` + testJobID + `","type":"cleanup","stack":"web"}`},
 		{"cleanup with negative age", `{"version":1,"id":"` + testJobID + `","type":"cleanup","image_min_age_hours":-1}`},
 		{"cleanup keeping a bad id", `{"version":1,"id":"` + testJobID + `","type":"cleanup","keep_images":["--force"]}`},

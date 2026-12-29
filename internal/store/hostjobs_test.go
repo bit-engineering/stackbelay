@@ -61,7 +61,7 @@ func TestHostJobsMigration(t *testing.T) {
 		j.State != jobs.StateSucceeded || j.Options.ComposeFile != "compose.yaml" || !j.Result.Unchanged || j.FinishedAt.IsZero() {
 		t.Fatalf("job after migration: %+v, %v", j, err)
 	}
-	if c, err := s.JobComposeContent(ctx, j.ID); err != nil || string(c) != "services" {
+	if c, err := s.JobFileContent(ctx, j.ID, JobFileCompose); err != nil || string(c) != "services" {
 		t.Fatalf("compose content after migration: %q, %v", c, err)
 	}
 	sc, err := s.ScheduleByID(ctx, 7)
@@ -76,7 +76,7 @@ func TestHostJobsMigration(t *testing.T) {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM jobs`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.JobComposeContent(ctx, j.ID); !errors.Is(err, ErrNotFound) {
+	if _, err := s.JobFileContent(ctx, j.ID, JobFileCompose); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("compose content not deleted with its job: %v", err)
 	}
 }

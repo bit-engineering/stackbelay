@@ -36,12 +36,16 @@ type JobOptions struct {
 	// repository, i.e. without backup and without rollback. It only takes
 	// effect if the stack still has no repository when the job starts.
 	NoBackup bool `json:"no_backup,omitempty"`
-	// Compose editor (compose-apply): the stack's main compose file (base
-	// name), the SHA-256 (hex) of the content the editor started from and
-	// of the new content (stored in job_compose, see Job.ComposeContent).
+	// Compose editor (compose-apply): the files of the stack the editor
+	// changed, each with the SHA-256 (hex) of the content the editor
+	// started from and of the new content (stored in job_files, see
+	// Job.ComposeContent and Job.EnvContent). EnvBaseSHA256 is empty when
+	// the .env did not exist when the editor opened: the job creates it.
 	ComposeFile       string `json:"compose_file,omitempty"`
 	ComposeBaseSHA256 string `json:"compose_base_sha256,omitempty"`
 	ComposeSHA256     string `json:"compose_sha256,omitempty"`
+	EnvBaseSHA256     string `json:"env_base_sha256,omitempty"`
+	EnvSHA256         string `json:"env_sha256,omitempty"`
 }
 
 // JobResult holds results besides the main snapshot, stored as JSON.
@@ -99,9 +103,12 @@ type Job struct {
 	QueuedAt     time.Time
 	StartedAt    time.Time // zero until running
 	FinishedAt   time.Time // zero until final
-	// ComposeContent is the new compose file of a compose-apply job. Only
-	// written by CreateJob; reading it needs JobComposeContent.
+	// ComposeContent is the new main compose file of a compose-apply job,
+	// EnvContent the new .env; nil when the editor left that file
+	// unchanged. Only written by CreateJob; reading them needs
+	// JobFileContent.
 	ComposeContent []byte
+	EnvContent     []byte
 }
 
 // ErrJobQueued is returned by CreateJob when the stack (or, for a host job,
@@ -136,11 +143,25 @@ func (s *Store) CreateJob(ctx context.Context, j Job) error {
 		if err != nil && isForeignKeyError(err) {
 			return fmt.Errorf("stack %d or user %d: %w", j.StackID, j.RequestedBy, ErrNotFound)
 		}
-		if err != nil || j.ComposeContent == nil {
+		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO job_compose (job_id, content) VALUES (?, ?)`, j.ID, j.ComposeContent)
-		return err
+		for _, f := range []struct {
+			name    string
+			content []byte
+		}{
+			{JobFileCompose, j.ComposeContent},
+			{JobFileEnv, j.EnvContent},
+		} {
+			if f.content == nil {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO job_files (job_id, name, content) VALUES (?, ?, ?)`,
+				j.ID, f.name, f.content); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("creating job: %w", err)
@@ -148,15 +169,24 @@ func (s *Store) CreateJob(ctx context.Context, j Job) error {
 	return nil
 }
 
-// JobComposeContent returns the new compose file of a compose-apply job.
-func (s *Store) JobComposeContent(ctx context.Context, jobID string) ([]byte, error) {
+// Names of the files a compose-apply job carries in job_files (the new
+// content the editor submitted, kept after the job as the record of what
+// was applied).
+const (
+	JobFileCompose = "compose" // the stack's main compose file
+	JobFileEnv     = "env"     // the stack's .env
+)
+
+// JobFileContent returns the new content of one file of a compose-apply
+// job (name is JobFileCompose or JobFileEnv).
+func (s *Store) JobFileContent(ctx context.Context, jobID, name string) ([]byte, error) {
 	var content []byte
-	err := s.db.QueryRowContext(ctx, `SELECT content FROM job_compose WHERE job_id = ?`, jobID).Scan(&content)
+	err := s.db.QueryRowContext(ctx, `SELECT content FROM job_files WHERE job_id = ? AND name = ?`, jobID, name).Scan(&content)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("compose content of job %s: %w", jobID, ErrNotFound)
+		return nil, fmt.Errorf("%s content of job %s: %w", name, jobID, ErrNotFound)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("loading compose content of job %s: %w", jobID, err)
+		return nil, fmt.Errorf("loading %s content of job %s: %w", name, jobID, err)
 	}
 	return content, nil
 }

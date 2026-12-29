@@ -423,14 +423,28 @@ func (d *Dispatcher) start(ctx context.Context, j store.Job) {
 	}
 	if j.Type == jobs.TypeComposeApply {
 		spec.ComposeSHA256, spec.ComposeBaseSHA256 = j.Options.ComposeSHA256, j.Options.ComposeBaseSHA256
-		content, err := d.Store.JobComposeContent(ctx, j.ID)
-		if err != nil {
-			fail("loading the new compose file", err)
-			return
-		}
-		if err := os.WriteFile(filepath.Join(dir, jobs.ComposeNewFile), content, 0o600); err != nil {
-			fail("writing the new compose file", err)
-			return
+		spec.EnvSHA256, spec.EnvBaseSHA256 = j.Options.EnvSHA256, j.Options.EnvBaseSHA256
+		for _, f := range []struct {
+			name     string // the file's name in job_files
+			file     string // its name in the job directory
+			checksum string
+			what     string
+		}{
+			{store.JobFileCompose, jobs.ComposeNewFile, spec.ComposeSHA256, "compose file"},
+			{store.JobFileEnv, jobs.EnvNewFile, spec.EnvSHA256, ".env"},
+		} {
+			if f.checksum == "" {
+				continue // the editor left this file unchanged
+			}
+			content, err := d.Store.JobFileContent(ctx, j.ID, f.name)
+			if err != nil {
+				fail("loading the new "+f.what, err)
+				return
+			}
+			if err := os.WriteFile(filepath.Join(dir, f.file), content, 0o600); err != nil {
+				fail("writing the new "+f.what, err)
+				return
+			}
 		}
 	}
 	if j.Type == jobs.TypeCleanup {

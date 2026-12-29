@@ -578,38 +578,46 @@ self-backup.
 ## Compose editor
 
 Admin-only "Compose" tab (a compose file is root-equivalent on the host).
-It edits the main compose file only (not overrides or `.env`), as a plain
-`<textarea>`; files over 256 KiB or not UTF-8 are read-only.
+It edits the main compose file and the stack's `.env` (issue #71), one tab
+per file, as plain `<textarea>`s in one form; files over 256 KiB, not
+UTF-8 or not regular files (e.g. symlinks) are read-only. The paths come
+from discovery and the stack directory, never from the request.
 
 "Validate and apply" (`POST /stacks/{name}/compose`):
 
-1. Line breaks normalized. Refused, text kept: empty, too large, not UTF-8,
-   unchanged, or the file changed since it was loaded (the form carries its
-   SHA-256). Without repository the "no backup and no rollback" checkbox is
-   required.
-2. The manager validates the text from a temp file **outside** the stack
-   directory: `docker compose --project-directory <stack> --file <tmp>
-   config --quiet`.
-3. A `compose-apply` job is queued; the content goes to `job_compose`, the
-   audit entry has checksum and size only. The manager never writes the
-   file.
+1. Line breaks normalized. Refused per file, text kept: empty, too large,
+   not UTF-8, unchanged, or the file changed since it was loaded (the form
+   carries its SHA-256; a `.env` that did not exist has an empty base and
+   is created on apply, an empty submission changes nothing). Without
+   repository the "no backup and no rollback" checkbox is required.
+2. The manager validates the new pair from temp files **outside** the
+   stack directory: `docker compose --project-directory <stack> --file
+   <tmp> --env-file <tmp> config --quiet`, each flag only for the files
+   that changed (unchanged files are read from the stack directory), so
+   `${VAR}` interpolation is checked against what will be applied.
+3. A `compose-apply` job is queued; the contents go to `job_files`, the
+   audit entry has checksums and sizes only. The manager never writes the
+   files.
 
-The dispatcher writes the content to `compose.new` in the job directory;
-the worker checks its checksum and runs `Pipeline.ComposeApply`, which
-shares the update sequence (`runChange`):
+The dispatcher writes the changed files to `compose.new` / `env.new` in
+the job directory; the worker checks their checksums and runs
+`Pipeline.ComposeApply`, which shares the update sequence (`runChange`):
 
-- the file on disk must still have the base checksum; it is saved as
-  `compose.previous` in the job directory;
+- every file on disk must still have its base checksum (a `.env` with an
+  empty base must not exist); replaced files are saved as
+  `compose.previous` / `env.previous` in the job directory;
 - with a repository pre-stop snapshot, stop, final snapshot; without, stop
-  only. A stopped stack gets one snapshot and the new file and stays
+  only. A stopped stack gets one snapshot and the new files and stays
   stopped;
-- the file is replaced atomically (temp file in the stack directory, same
-  mode and owner, fsync, rename);
+- the files are replaced atomically (temp file in the stack directory,
+  same mode and owner, fsync, rename); a missing `.env` is created with
+  mode 0600. If a write fails, the files already written are restored, so
+  the stack never keeps a mix of old and new files;
 - started: services that ran before and are still defined, plus new ones
   and defined ones without container; waited for: the previously running
   ones. Containers of removed services stay stopped as orphans;
 - if they do not come up: rollback with a repository (brings back the old
-  file), none without.
+  files), none without.
 
 ## Host cleanup
 

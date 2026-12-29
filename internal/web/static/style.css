@@ -165,6 +165,26 @@ textarea {
 }
 /* The compose editor: wide, tall, no wrapping (YAML indentation matters). */
 textarea.code { width: 100%; box-sizing: border-box; min-height: 60vh; white-space: pre; overflow-x: auto; tab-size: 2; }
+/* File tabs of the compose editor (issue #71): one tab per editable file,
+   horizontally scrollable on narrow screens. Without JavaScript all
+   panels stay visible (compose.js hides the inactive ones). */
+.file-tabs { display: flex; gap: .2rem; border-bottom: 1px solid var(--border); overflow-x: auto; }
+.file-tab {
+  padding: .5rem .9rem; background: transparent; color: var(--muted); border: 0;
+  border-bottom: 2px solid transparent; border-radius: 0; margin-bottom: -1px;
+  white-space: nowrap; cursor: pointer;
+  font: .9rem ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.file-tab:hover { color: var(--fg); }
+.file-tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
+.file-tab.has-problem { color: var(--error); }
+.file-tab .dirty-dot {
+  display: inline-block; width: .55em; height: .55em; margin-left: .45em;
+  border-radius: 50%; background: var(--accent); vertical-align: middle;
+}
+.file-tab .dirty-dot[hidden] { display: none; }
+.file-panel { padding-top: .8rem; }
+.file-panel[hidden] { display: none; }
 fieldset { display: grid; gap: .4rem; margin: 0; padding: .6rem .8rem; border: 1px solid var(--border); border-radius: 5px; }
 legend { font-size: .95rem; padding: 0 .3rem; }
 .card.wide p.hint { margin: -.5rem 0 0; }

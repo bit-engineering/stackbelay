@@ -154,20 +154,28 @@ func TestRunWithoutRepository(t *testing.T) {
 	}
 }
 
-func TestReadComposeNew(t *testing.T) {
+func TestReadJobFile(t *testing.T) {
 	dir := t.TempDir()
 	content := []byte("services: {}\n")
 	if err := os.WriteFile(filepath.Join(dir, jobs.ComposeNewFile), content, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := readComposeNew(dir, jobs.SHA256Hex(content)); err != nil || string(got) != string(content) {
+	if got, err := readJobFile(dir, jobs.ComposeNewFile, jobs.SHA256Hex(content)); err != nil || string(got) != string(content) {
 		t.Fatalf("got %q, %v", got, err)
 	}
-	if _, err := readComposeNew(dir, jobs.SHA256Hex([]byte("other"))); err == nil {
+	if _, err := readJobFile(dir, jobs.ComposeNewFile, jobs.SHA256Hex([]byte("other"))); err == nil {
 		t.Fatal("checksum mismatch accepted")
 	}
-	if _, err := readComposeNew(t.TempDir(), jobs.SHA256Hex(content)); err == nil {
+	if _, err := readJobFile(t.TempDir(), jobs.ComposeNewFile, jobs.SHA256Hex(content)); err == nil {
 		t.Fatal("missing file accepted")
+	}
+	// The .env travels the same way (issue #71).
+	envContent := []byte("TAG=1\n")
+	if err := os.WriteFile(filepath.Join(dir, jobs.EnvNewFile), envContent, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readJobFile(dir, jobs.EnvNewFile, jobs.SHA256Hex(envContent)); err != nil || string(got) != string(envContent) {
+		t.Fatalf("got %q, %v", got, err)
 	}
 }
 

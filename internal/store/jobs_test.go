@@ -113,27 +113,34 @@ func TestJobQueueAndPerStackLock(t *testing.T) {
 	}
 }
 
-func TestJobComposeContent(t *testing.T) {
+func TestJobFileContent(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
 	web := stackID(t, s, "web")
 	content := []byte("services:\n  app:\n    image: nginx:1.27\n")
+	envContent := []byte("TAG=1.27\n")
 	j := Job{ID: "01AAAAAAAAAAAAAAAAAAAAAAA1", StackID: web, Type: jobs.TypeComposeApply, Trigger: TriggerManual,
-		QueuedAt: time.Now(), ComposeContent: content,
-		Options: JobOptions{ComposeFile: "compose.yml", ComposeSHA256: "abc", ComposeBaseSHA256: "def"}}
+		QueuedAt: time.Now(), ComposeContent: content, EnvContent: envContent,
+		Options: JobOptions{ComposeFile: "compose.yml", ComposeSHA256: "abc", ComposeBaseSHA256: "def",
+			EnvSHA256: "123", EnvBaseSHA256: "456"}}
 	if err := s.CreateJob(ctx, j); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.JobComposeContent(ctx, j.ID)
+	got, err := s.JobFileContent(ctx, j.ID, JobFileCompose)
 	if err != nil || string(got) != string(content) {
-		t.Fatalf("content %q, %v", got, err)
+		t.Fatalf("compose content %q, %v", got, err)
+	}
+	got, err = s.JobFileContent(ctx, j.ID, JobFileEnv)
+	if err != nil || string(got) != string(envContent) {
+		t.Fatalf("env content %q, %v", got, err)
 	}
 	loaded, err := s.JobByID(ctx, j.ID)
-	if err != nil || loaded.Options.ComposeFile != "compose.yml" || loaded.ComposeContent != nil {
+	if err != nil || loaded.Options.ComposeFile != "compose.yml" || loaded.Options.EnvSHA256 != "123" ||
+		loaded.ComposeContent != nil || loaded.EnvContent != nil {
 		t.Fatalf("job %+v, %v", loaded, err)
 	}
 	newJob(t, s, "01AAAAAAAAAAAAAAAAAAAAAAA2", web, jobs.TypeBackup, time.Now())
-	if _, err := s.JobComposeContent(ctx, "01AAAAAAAAAAAAAAAAAAAAAAA2"); !errors.Is(err, ErrNotFound) {
+	if _, err := s.JobFileContent(ctx, "01AAAAAAAAAAAAAAAAAAAAAAA2", JobFileCompose); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("job without content: %v", err)
 	}
 }

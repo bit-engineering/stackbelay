@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,73 +21,129 @@ import (
 	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
-// ComposeValidator checks an edited compose file without changing the
-// stack (*docker.CLI: "docker compose config --quiet" on a temporary copy).
+// ComposeValidator checks an edited set of stack files without changing
+// the stack (*docker.CLI: "docker compose config --quiet" on temporary
+// copies).
 type ComposeValidator interface {
-	ValidateCompose(ctx context.Context, dir, name string, content []byte) error
+	ValidateCompose(ctx context.Context, dir, name string, content, env []byte) error
 }
 
-// composeValidateTimeout bounds the validation of an edited compose file.
+// composeValidateTimeout bounds the validation of edited stack files.
 const composeValidateTimeout = 30 * time.Second
+
+// Form field keys of the two editable files (issue #71): the main compose
+// file and the stack's .env. The fields are content_<key>, base_<key>.
+const (
+	fieldCompose = "compose"
+	fieldEnv     = "env"
+)
+
+// composeFile is one editable file of the compose tab.
+type composeFile struct {
+	Key        string // form field suffix: fieldCompose or fieldEnv
+	Name       string // base name shown on the tab
+	Content    string // the editor's text
+	BaseSHA256 string // SHA-256 of the file the editor started from; "" for a .env that did not exist
+	Exists     bool   // whether the file exists on disk
+	Changed    bool   // the text differs from the file on disk (dirty dot, re-render after an error)
+	Problem    string // a conflict or validation error of this file
+	// Unavailable says why the file cannot be edited here; its editor is
+	// then not shown and the file counts as unchanged.
+	Unavailable string
+}
 
 // composeTab is the data of the admin-only "Compose" tab.
 type composeTab struct {
 	stackHeader
-	CSRF       string
-	FileName   string // base name of the main compose file
-	Content    string // the editor's text
-	BaseSHA256 string // SHA-256 of the file the editor started from
-	HasRepo    bool
-	// Unavailable says why the file cannot be edited here; the editor is
+	CSRF string
+	// Files are the editable files: the main compose file, then the .env.
+	Files   []composeFile
+	Active  string // the Key of the tab shown after a re-render
+	HasRepo bool
+	// Unavailable says why the files cannot be edited here; the editor is
 	// then not shown.
 	Unavailable string
 	// JobsUnavailable says why nothing can be applied right now.
 	JobsUnavailable string
-	// Problem is a validation error or conflict to show above the editor.
+	// Problem is a validation error that belongs to no single file.
 	Problem string
 }
 
-// loadComposeTab reads the stack's main compose file for the editor. The
-// file comes from discovery (stacks.Lookup), never from the request.
-func (s *Server) loadComposeTab(r *http.Request, st store.Stack) (composeTab, stacks.Stack, []byte, error) {
+// loadComposeTab reads the stack's editable files for the editor. The
+// files come from discovery (stacks.Lookup) and the stack directory,
+// never from the request.
+func (s *Server) loadComposeTab(r *http.Request, st store.Stack) (composeTab, stacks.Stack, error) {
 	a := authFrom(r.Context())
 	page := composeTab{
 		stackHeader:     s.newStackHeader(a.User, store.Permission{}, st, tabCompose), // admin-only tab
 		CSRF:            a.Session.CSRFToken,
 		JobsUnavailable: s.jobsUnavailable(),
+		Active:          fieldCompose,
 	}
 	_, err := s.Store.RepositoryInfoForStack(r.Context(), st.ID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return page, stacks.Stack{}, nil, err
+		return page, stacks.Stack{}, err
 	}
 	page.HasRepo = err == nil
 
 	found, err := stacks.Lookup(s.StacksRoot, st.Name)
 	if s.StacksRoot == "" || err != nil {
 		page.Unavailable = "The stack directory is missing."
-		return page, stacks.Stack{}, nil, nil
+		return page, stacks.Stack{}, nil
 	}
-	page.FileName = filepath.Base(found.ComposeFile)
-	current, err := readComposeFile(found.ComposeFile)
-	switch {
-	case errors.Is(err, errComposeTooLarge):
-		page.Unavailable = fmt.Sprintf("%s is larger than %d KiB and cannot be edited here.", page.FileName, jobs.MaxComposeBytes>>10)
-	case err != nil:
-		return page, found, nil, err
-	case !utf8.Valid(current) || bytes.IndexByte(current, 0) >= 0:
-		page.Unavailable = page.FileName + " is not a text file in UTF-8 and cannot be edited here."
-	default:
-		page.Content = string(current)
-		page.BaseSHA256 = jobs.SHA256Hex(current)
+	compose, err := loadEditableFile(found.ComposeFile, fieldCompose, false)
+	if err != nil {
+		return page, found, err
 	}
-	return page, found, current, nil
+	env, err := loadEditableFile(filepath.Join(found.Dir, ".env"), fieldEnv, true)
+	if err != nil {
+		return page, found, err
+	}
+	page.Files = []composeFile{compose, env}
+	return page, found, nil
 }
 
-var errComposeTooLarge = errors.New("compose file too large")
+// loadEditableFile reads one editable file of the compose tab. mayMiss
+// allows a missing file (the .env): it gets an empty editor, and applying
+// typed content creates it. A file that is not a regular UTF-8 text file
+// of at most jobs.MaxComposeBytes gets Unavailable instead.
+func loadEditableFile(path, key string, mayMiss bool) (composeFile, error) {
+	f := composeFile{Key: key, Name: filepath.Base(path)}
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		if mayMiss {
+			return f, nil
+		}
+		return f, err
+	}
+	if err != nil {
+		return f, err
+	}
+	f.Exists = true
+	if !info.Mode().IsRegular() {
+		f.Unavailable = f.Name + " is not a regular file and cannot be edited here."
+		return f, nil
+	}
+	current, err := readEditorFile(path)
+	switch {
+	case errors.Is(err, errComposeTooLarge):
+		f.Unavailable = fmt.Sprintf("%s is larger than %d KiB and cannot be edited here.", f.Name, jobs.MaxComposeBytes>>10)
+	case err != nil:
+		return f, err
+	case !utf8.Valid(current) || bytes.IndexByte(current, 0) >= 0:
+		f.Unavailable = f.Name + " is not a text file in UTF-8 and cannot be edited here."
+	default:
+		f.Content = string(current)
+		f.BaseSHA256 = jobs.SHA256Hex(current)
+	}
+	return f, nil
+}
 
-// readComposeFile reads at most jobs.MaxComposeBytes of a compose file.
-func readComposeFile(path string) ([]byte, error) {
-	f, err := os.Open(path) //nolint:gosec // G304: the main compose file from stack discovery
+var errComposeTooLarge = errors.New("file too large")
+
+// readEditorFile reads at most jobs.MaxComposeBytes of an editable file.
+func readEditorFile(path string) ([]byte, error) {
+	f, err := os.Open(path) //nolint:gosec // G304: files from stack discovery, never from the request
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +164,7 @@ func (s *Server) stackCompose(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, _, _, err := s.loadComposeTab(r, st)
+	page, _, err := s.loadComposeTab(r, st)
 	if err != nil {
 		s.internalError(w, r, "reading compose file", err)
 		return
@@ -116,18 +173,18 @@ func (s *Server) stackCompose(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderCompose(w http.ResponseWriter, r *http.Request, status int, page composeTab) {
-	s.render(w, r, status, "stack_compose.html", pageData{Title: page.Stack.Name + " compose file", Data: page})
+	s.render(w, r, status, "stack_compose.html", pageData{Title: page.Stack.Name + " compose files", Data: page, Wide: true})
 }
 
-// applyCompose validates the edited compose file and queues a
-// compose-apply job (admin only). The editor's text is kept on every
-// error, so nothing typed is lost.
+// applyCompose validates the edited files and queues a compose-apply job
+// (admin only). The editors' texts are kept on every error, so nothing
+// typed is lost.
 func (s *Server) applyCompose(w http.ResponseWriter, r *http.Request) {
 	st, _, ok := s.loadStack(w, r, auth.ActionView) // the route requires an admin
 	if !ok {
 		return
 	}
-	page, found, current, err := s.loadComposeTab(r, st)
+	page, found, err := s.loadComposeTab(r, st)
 	if err != nil {
 		s.internalError(w, r, "reading compose file", err)
 		return
@@ -136,56 +193,143 @@ func (s *Server) applyCompose(w http.ResponseWriter, r *http.Request) {
 		s.renderCompose(w, r, http.StatusConflict, page)
 		return
 	}
-	// Browsers send textarea line breaks as CRLF.
-	content := strings.ReplaceAll(r.PostFormValue("content"), "\r\n", "\n")
-	base := r.PostFormValue("base_sha256")
-	page.Content = content
-	retry := func(status int, problem string) {
-		page.Problem = problem
-		page.BaseSHA256 = base // a conflict stays a conflict until the page is reloaded
-		s.renderCompose(w, r, status, page)
+	if err := r.ParseForm(); err != nil {
+		s.renderError(w, r, http.StatusBadRequest, "Invalid form.")
+		return
 	}
-	switch {
-	case base != jobs.SHA256Hex(current):
-		retry(http.StatusConflict, page.FileName+" was changed after you opened it. Your text is kept below; "+
-			"copy what you need and reload the page to edit the current version.")
-		return
-	case content == string(current):
-		retry(http.StatusOK, "There are no changes.")
-		return
-	case strings.TrimSpace(content) == "":
-		retry(http.StatusUnprocessableEntity, "The compose file must not be empty.")
-		return
-	case len(content) > jobs.MaxComposeBytes:
-		retry(http.StatusUnprocessableEntity, fmt.Sprintf("The compose file must not be larger than %d KiB.", jobs.MaxComposeBytes>>10))
-		return
-	case !utf8.ValidString(content) || strings.ContainsRune(content, 0):
-		retry(http.StatusUnprocessableEntity, "The compose file must be UTF-8 text.")
-		return
-	case !page.HasRepo && r.PostFormValue("confirm_no_backup") != "on":
-		retry(http.StatusBadRequest, "Confirm that the change is applied without backup and without rollback.")
+	if active := r.PostFormValue("active_tab"); active == fieldCompose || active == fieldEnv {
+		page.Active = active
+	}
+
+	// Each file's submission is checked against its current state; the
+	// submitted text and base checksum stay in page.Files, so a re-render
+	// keeps what was typed and a conflict stays a conflict until reload.
+	// A file without an editor (Unavailable, no fields sent) is unchanged.
+	// problem ranks the answer: a conflict (409) outranks an invalid file
+	// (422), which outranks no problem (0).
+	problem := 0
+	anyChanged := false
+	for i := range page.Files {
+		f := &page.Files[i]
+		values, sent := r.PostForm["content_"+f.Key]
+		if f.Unavailable != "" || !sent || len(values) == 0 {
+			continue
+		}
+		// Browsers send textarea line breaks as CRLF.
+		submitted := strings.ReplaceAll(values[0], "\r\n", "\n")
+		base := r.PostFormValue("base_" + f.Key)
+		curContent, curBase := f.Content, f.BaseSHA256
+		f.Content, f.BaseSHA256 = submitted, base
+		f.Changed = submitted != curContent
+		if curBase == "" && submitted == "" {
+			// A missing .env left empty is unchanged: the placeholder
+			// invites typing, not creating an empty file.
+			f.Changed = false
+		}
+		conflict := func(what string) {
+			f.Problem = what + " after you opened it. Your text is kept below; " +
+				"copy what you need and reload the page to edit the current version."
+			problem = 2
+		}
+		switch {
+		case base == curBase:
+			// the file is as the editor saw it
+		case base == "":
+			conflict(f.Name + " was created")
+		case curBase == "":
+			conflict(f.Name + " was removed")
+		default:
+			conflict(f.Name + " was changed")
+		}
+		if f.Problem != "" {
+			continue
+		}
+		if !f.Changed {
+			continue
+		}
+		anyChanged = true
+		switch {
+		case strings.TrimSpace(submitted) == "":
+			f.Problem = f.Name + " must not be empty."
+		case len(submitted) > jobs.MaxComposeBytes:
+			f.Problem = fmt.Sprintf("%s must not be larger than %d KiB.", f.Name, jobs.MaxComposeBytes>>10)
+		case !utf8.ValidString(submitted) || strings.ContainsRune(submitted, 0):
+			f.Problem = f.Name + " must be UTF-8 text."
+		}
+		if f.Problem != "" && problem < 1 {
+			problem = 1
+		}
+	}
+	status := 0
+	switch problem {
+	case 2:
+		status = http.StatusConflict
+	case 1:
+		status = http.StatusUnprocessableEntity
+	}
+	if status == 0 && !anyChanged {
+		page.Problem = "There are no changes."
+		status = http.StatusOK
+	}
+	if status == 0 && !page.HasRepo && r.PostFormValue("confirm_no_backup") != "on" {
+		page.Problem = "Confirm that the change is applied without backup and without rollback."
+		status = http.StatusBadRequest
+	}
+	if status != 0 {
+		s.renderCompose(w, r, status, page)
 		return
 	}
 	if s.Compose == nil {
-		retry(http.StatusServiceUnavailable, "Compose files cannot be validated in this installation.")
+		page.Problem = "Compose files cannot be validated in this installation."
+		s.renderCompose(w, r, http.StatusServiceUnavailable, page)
 		return
 	}
+	// Validate the new pair: a changed file goes in as its new content, an
+	// unchanged one is read from the stack directory as it is. The .env
+	// goes as --env-file, so variable interpolation is checked against
+	// what will be applied, not against the old file on disk.
+	var vContent, vEnv []byte
+	if page.Files[0].Changed {
+		vContent = []byte(page.Files[0].Content)
+	}
+	if page.Files[1].Changed {
+		vEnv = []byte(page.Files[1].Content)
+	}
 	vctx, cancel := context.WithTimeout(r.Context(), composeValidateTimeout)
-	err = s.Compose.ValidateCompose(vctx, found.Dir, page.FileName, []byte(content))
+	err = s.Compose.ValidateCompose(vctx, found.Dir, page.Files[0].Name, vContent, vEnv)
 	cancel()
 	if err != nil {
 		msg := err.Error()
 		if errors.Is(err, docker.ErrInvalidCompose) {
 			msg = strings.TrimPrefix(msg, docker.ErrInvalidCompose.Error()+": ")
 		}
-		retry(http.StatusUnprocessableEntity, "docker compose rejected the file: "+msg)
+		page.Problem = "docker compose rejected the files: " + msg
+		s.renderCompose(w, r, http.StatusUnprocessableEntity, page)
 		return
 	}
 
-	sum := jobs.SHA256Hex([]byte(content))
-	job := store.Job{Type: jobs.TypeComposeApply, ComposeContent: []byte(content), Options: store.JobOptions{
-		ComposeFile: page.FileName, ComposeBaseSHA256: base, ComposeSHA256: sum, NoBackup: !page.HasRepo,
-	}}
-	s.submitJob(w, r, st, job, fmt.Sprintf("compose-apply of %s: sha256 %s, %d bytes, backup: %t",
-		page.FileName, sum, len(content), page.HasRepo), page.HasRepo)
+	// One job for all changed files: it checks every base checksum, writes
+	// every file, and starts the stack once (backup and rollback cover the
+	// whole stack directory, .env included).
+	job := store.Job{Type: jobs.TypeComposeApply, Options: store.JobOptions{NoBackup: !page.HasRepo}}
+	var details []string
+	if page.Files[0].Changed {
+		f := page.Files[0]
+		sum := jobs.SHA256Hex([]byte(f.Content))
+		job.ComposeContent = []byte(f.Content)
+		job.Options.ComposeFile = f.Name
+		job.Options.ComposeBaseSHA256 = f.BaseSHA256
+		job.Options.ComposeSHA256 = sum
+		details = append(details, fmt.Sprintf("%s: sha256 %s, %d bytes", f.Name, sum, len(f.Content)))
+	}
+	if page.Files[1].Changed {
+		f := page.Files[1]
+		sum := jobs.SHA256Hex([]byte(f.Content))
+		job.EnvContent = []byte(f.Content)
+		job.Options.EnvBaseSHA256 = f.BaseSHA256
+		job.Options.EnvSHA256 = sum
+		details = append(details, fmt.Sprintf(".env: sha256 %s, %d bytes", sum, len(f.Content)))
+	}
+	s.submitJob(w, r, st, job, fmt.Sprintf("compose-apply of %s, backup: %t",
+		strings.Join(details, ", "), page.HasRepo), page.HasRepo)
 }

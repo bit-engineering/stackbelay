@@ -15,38 +15,79 @@ import (
 // rejects; the error message is compose's own explanation.
 var ErrInvalidCompose = errors.New("invalid compose file")
 
-// ValidateCompose checks content as the main compose file of the stack in
-// dir without changing the stack: it is written to a temporary file
-// outside the stack directory and checked with "docker compose
-// --project-directory <dir> --file <tmp> config --quiet", so relative
-// paths and the stack's .env resolve as for the real file. name is the
-// file name used in error messages instead of the temporary path. A
-// rejected file returns an error wrapping ErrInvalidCompose.
-func (c *CLI) ValidateCompose(ctx context.Context, dir, name string, content []byte) error {
-	tmp, err := os.CreateTemp("", "stackbelay-compose-*"+filepath.Ext(name))
-	if err != nil {
-		return fmt.Errorf("validating compose file: %w", err)
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(content); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("validating compose file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("validating compose file: %w", err)
+// ValidateCompose checks the stack's compose configuration in dir without
+// changing the stack. content, if non-nil, is checked as the main compose
+// file: it is written to a temporary file outside the stack directory and
+// passed as --file; if nil, the stack's own main compose file (dir/name)
+// is checked. env, if non-nil, is written to a temporary file and passed
+// as --env-file, so variable interpolation uses it instead of the stack's
+// .env; if nil, the stack's own .env applies. Relative paths resolve
+// against dir (--project-directory) either way, as for the real files.
+// name is the compose file's base name, used in error messages instead of
+// the temporary path. A rejected configuration returns an error wrapping
+// ErrInvalidCompose.
+func (c *CLI) ValidateCompose(ctx context.Context, dir, name string, content, env []byte) error {
+	file := filepath.Join(dir, name)
+	var tmpName string
+	if content != nil {
+		tmp, err := os.CreateTemp("", "stackbelay-compose-*"+filepath.Ext(name))
+		if err != nil {
+			return fmt.Errorf("validating compose file: %w", err)
+		}
+		defer os.Remove(tmp.Name())
+		if _, err := tmp.Write(content); err != nil {
+			_ = tmp.Close()
+			return fmt.Errorf("validating compose file: %w", err)
+		}
+		if err := tmp.Close(); err != nil {
+			return fmt.Errorf("validating compose file: %w", err)
+		}
+		tmpName = tmp.Name()
+		file = tmpName
 	}
 
-	cmd := exec.CommandContext(ctx, c.binary(), "compose", "--project-directory", dir, "--file", tmp.Name(), "config", "--quiet")
+	args := []string{"compose", "--project-directory", dir}
+	var envName string
+	if env != nil {
+		tmp, err := os.CreateTemp("", "stackbelay-env-*")
+		if err != nil {
+			return fmt.Errorf("validating compose file: %w", err)
+		}
+		defer os.Remove(tmp.Name())
+		if _, err := tmp.Write(env); err != nil {
+			_ = tmp.Close()
+			return fmt.Errorf("validating compose file: %w", err)
+		}
+		if err := tmp.Close(); err != nil {
+			return fmt.Errorf("validating compose file: %w", err)
+		}
+		envName = tmp.Name()
+		args = append(args, "--env-file", envName)
+	}
+	args = append(args, "--file", file, "config", "--quiet")
+
+	cmd := exec.CommandContext(ctx, c.binary(), args...)
 	cmd.Dir = dir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	err = cmd.Run()
+	err := cmd.Run()
 	var exitErr *exec.ExitError
 	switch {
 	case err == nil:
 		return nil
 	case errors.As(err, &exitErr) && ctx.Err() == nil:
-		msg := strings.TrimSpace(strings.ReplaceAll(stderr.String(), tmp.Name(), name))
+		// Show the file names of the stack instead of the temporary
+		// paths in compose's own explanation.
+		msg := strings.TrimSpace(stderr.String())
+		for _, r := range []struct{ from, to string }{
+			{tmpName, name},
+			{envName, ".env"},
+			{filepath.Join(dir, name), name},
+		} {
+			if r.from != "" {
+				msg = strings.ReplaceAll(msg, r.from, r.to)
+			}
+		}
 		if msg == "" {
 			msg = exitErr.Error()
 		}
