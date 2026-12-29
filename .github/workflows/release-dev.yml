@@ -1,7 +1,7 @@
 # Dev build: started by hand only (GitHub "Actions" tab -> release-dev ->
 # "Run workflow", or `gh workflow run release-dev.yml`). Runs the checks,
 # then builds the image for linux/amd64 and linux/arm64 from the chosen
-# branch (default master) and pushes it to ghcr.io/bit-engineering/stackbelay:dev.
+# branch (input "branch", default dev) and pushes it to ghcr.io/bit-engineering/stackbelay:dev.
 #
 # The "dev" tag floats: every run moves it to the newest build. No git tag,
 # no version number, no GitHub release. The binaries report the version
@@ -10,6 +10,11 @@ name: release-dev
 
 on:
   workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch to build the dev image from
+        required: true
+        default: dev
 
 permissions:
   contents: read
@@ -31,6 +36,8 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
       - id: version
         run: echo "version=dev-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@v3
