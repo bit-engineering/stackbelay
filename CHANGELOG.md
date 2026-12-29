@@ -30,6 +30,13 @@ All notable changes to StackBelay. The format is based on
 
 ### Added
 
+- **Workers join the manager's networks** (#72): worker containers
+  automatically join all networks of the manager container, so repository
+  URLs can use the service names of the same compose project (e.g.
+  `rest:http://restserver:8000/...` when the rest server runs as a compose
+  service). A manager running as a host binary (development) leaves workers
+  on the default bridge.
+
 - **Compose editor: the stack's `.env`** (#71): the Compose tab now edits
   the main compose file and the `.env` next to it, one tab per file, and
   applies all changed files in one job (one backup, one start, one

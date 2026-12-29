@@ -42,6 +42,31 @@ func TestRunArgs(t *testing.T) {
 	}
 }
 
+func TestRunArgsNetworks(t *testing.T) {
+	// Issue #72: the first network goes on the command line, the rest are
+	// connected by the dispatcher after the start.
+	spec := ContainerSpec{
+		Name: "n", Image: "img", Cmd: []string{"x"},
+		Networks: []string{"stackbelay_demo", "backend"},
+	}
+	args, err := runArgs(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "--network stackbelay_demo") || strings.Contains(joined, "backend") {
+		t.Fatalf("args %q", args)
+	}
+	if !ValidNetworkName("stackbelay_demo") || !ValidNetworkName("a-b.c") {
+		t.Fatal("valid network names rejected")
+	}
+	for _, bad := range []string{"", "-foo", "--privileged", "bad name", "a,b"} {
+		if ValidNetworkName(bad) {
+			t.Errorf("invalid network name %q accepted", bad)
+		}
+	}
+}
+
 func TestRunArgsRejects(t *testing.T) {
 	base := func() ContainerSpec {
 		return ContainerSpec{Name: "n", Image: "img", Cmd: []string{"x"}}
@@ -55,6 +80,8 @@ func TestRunArgsRejects(t *testing.T) {
 		"unknown type":     func(s *ContainerSpec) { s.Mounts = []Mount{{Type: "tmpfs", Source: "x", Target: "/b"}} },
 		"bad env name":     func(s *ContainerSpec) { s.Env = map[string]string{"A=B": "x"} },
 		"docker env clash": func(s *ContainerSpec) { s.Env = map[string]string{"DOCKER_HOST": "tcp://evil"} },
+		"network as flag":  func(s *ContainerSpec) { s.Networks = []string{"--privileged"} },
+		"bad network name": func(s *ContainerSpec) { s.Networks = []string{"ok", "bad name"} },
 	}
 	for name, mutate := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -72,16 +99,20 @@ func TestParseSelf(t *testing.T) {
 		{"Type":"bind","Source":"/home/docker","Destination":"/home/docker","RW":true},
 		{"Type":"volume","Name":"stackbelay_data","Source":"/var/lib/docker/volumes/stackbelay_data/_data","Destination":"/data","RW":true},
 		{"Type":"bind","Source":"/var/run/docker.sock","Destination":"/var/run/docker.sock","RW":false},
-		{"Type":"tmpfs","Destination":"/tmp"}]}`)
+		{"Type":"tmpfs","Destination":"/tmp"}],
+		"NetworkSettings":{"Networks":{"zeta":{},"stackbelay_default":{},"backend":{}}}}`)
 	info, err := parseSelf(out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := SelfInfo{ImageID: "sha256:feed", ComposeWorkingDir: "/srv/stacks/stackbelay", Mounts: []Mount{
-		{Type: "bind", Source: "/home/docker", Target: "/home/docker"},
-		{Type: "volume", Source: "stackbelay_data", Target: "/data"},
-		{Type: "bind", Source: "/var/run/docker.sock", Target: "/var/run/docker.sock", ReadOnly: true},
-	}}
+	want := SelfInfo{ImageID: "sha256:feed", ComposeWorkingDir: "/srv/stacks/stackbelay",
+		// Sorted: the map order of the inspect JSON is random.
+		Networks: []string{"backend", "stackbelay_default", "zeta"},
+		Mounts: []Mount{
+			{Type: "bind", Source: "/home/docker", Target: "/home/docker"},
+			{Type: "volume", Source: "stackbelay_data", Target: "/data"},
+			{Type: "bind", Source: "/var/run/docker.sock", Target: "/var/run/docker.sock", ReadOnly: true},
+		}}
 	if !reflect.DeepEqual(info, want) {
 		t.Fatalf("got %+v", info)
 	}

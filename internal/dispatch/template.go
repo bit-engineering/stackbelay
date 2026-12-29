@@ -64,6 +64,11 @@ type Template struct {
 	// configuration (registry credentials, issue #14), passed read-only to
 	// every worker at the same path; nil if the manager has none.
 	DockerConfig *docker.Mount
+	// Networks are the networks the manager container is attached to;
+	// workers join all of them so repository URLs can use the service
+	// names of the same compose project (issue #72). Empty when the
+	// manager runs as a host binary: workers stay on the default bridge.
+	Networks []string
 	// OwnStack is the name of the stack the manager itself belongs to (its
 	// compose project directory is a stack directory under STACKS_ROOT),
 	// or "" if it is not one of the stacks.
@@ -127,6 +132,7 @@ func (t Template) Spec(jobID string, repo restic.Repo) (docker.ContainerSpec, er
 		Cmd:    []string{WorkerBinary, "run", WorkerJobDir},
 		// The image's HEALTHCHECK is the manager's (GET /healthz).
 		NoHealthcheck: true,
+		Networks:      t.Networks,
 	}, nil
 }
 
@@ -176,6 +182,7 @@ func NewTemplate(cfg TemplateConfig, self *docker.SelfInfo) (Template, error) {
 	if t.Image == "" {
 		t.Image = self.ImageID
 	}
+	t.Networks = self.Networks
 	t.OwnStack = ownStack(cfg.StacksRoot, self.ComposeWorkingDir)
 
 	// STACKS_ROOT must be mounted at the same path as on the host, so

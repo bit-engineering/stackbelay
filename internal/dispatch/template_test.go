@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -70,6 +71,45 @@ func TestNewTemplate(t *testing.T) {
 	tpl, err = NewTemplate(cfg, nil)
 	if err != nil || tpl.Jobs != (docker.Mount{Type: "bind", Source: "/data/jobs"}) {
 		t.Fatalf("outside a container: %+v %v", tpl, err)
+	}
+}
+
+// Issue #72: workers join all networks of the manager container; a manager
+// running as a host binary leaves them on the default bridge.
+func TestTemplateNetworks(t *testing.T) {
+	cfg := TemplateConfig{StacksRoot: "/home/docker", JobsDir: "/data/jobs", Hostname: "host-a"}
+	mounts := []docker.Mount{
+		{Type: "bind", Source: "/home/docker", Target: "/home/docker"},
+		{Type: "bind", Source: "/home/docker/stackbelay/data", Target: "/data"},
+	}
+	tpl, err := NewTemplate(cfg, &docker.SelfInfo{ImageID: "sha256:self", Mounts: mounts,
+		Networks: []string{"stackbelay_default", "backend"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(tpl.Networks, []string{"stackbelay_default", "backend"}) {
+		t.Fatalf("template networks %v", tpl.Networks)
+	}
+	spec, err := tpl.Spec("01ABC", restic.Repo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(spec.Networks, []string{"stackbelay_default", "backend"}) {
+		t.Fatalf("spec networks %v", spec.Networks)
+	}
+
+	// Host binary: no self, no networks (default bridge), image required.
+	tpl, err = NewTemplate(cfg, nil)
+	if err == nil {
+		t.Fatal("host binary without worker image: want error")
+	}
+	cfg.WorkerImage = "img"
+	tpl, err = NewTemplate(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tpl.Networks) != 0 {
+		t.Fatalf("host binary networks %v", tpl.Networks)
 	}
 }
 

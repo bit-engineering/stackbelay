@@ -27,6 +27,14 @@ The worker is a separate container so that
   part of any compose project it stops;
 - a crashing or restarting manager does not kill a running job.
 
+The worker joins **all networks of the manager container** (issue #72): the
+first goes on `docker run --network`, the rest are connected after the
+start. Repository URLs can therefore use the service names of the same
+compose project (`rest:http://restserver:8000/...`). A manager running as a
+host binary (development, e2e) leaves workers on the default bridge.
+Workers can reach everything on the manager's networks — they mount the
+Docker socket anyway, so this grants no new privilege.
+
 Everything that changes a stack runs in a worker. The manager only runs
 read-only commands itself (see `docs/security.md`).
 

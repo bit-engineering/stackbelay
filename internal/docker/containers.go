@@ -30,6 +30,11 @@ type ContainerSpec struct {
 	Image  string
 	Labels map[string]string
 	Mounts []Mount
+	// Networks are the docker networks the container joins. The first is
+	// passed as --network to docker run, the rest are connected after the
+	// start (workers join all networks of the manager, issue #72).
+	// Empty: the default bridge.
+	Networks []string
 	// Env is passed to the container. Only the names appear on the docker
 	// command line (-e NAME); the values reach docker through its own
 	// process environment, so they never show up in "ps" or logs.
@@ -57,6 +62,9 @@ func (s ContainerState) Running() bool {
 type SelfInfo struct {
 	ImageID string // "sha256:..."
 	Mounts  []Mount
+	// Networks are the names of the networks the container is attached to,
+	// sorted. Workers join all of them (issue #72).
+	Networks []string
 	// ComposeWorkingDir is the directory of the compose project the
 	// container belongs to (label com.docker.compose.project.working_dir),
 	// "" if it was not started by compose.
@@ -73,7 +81,13 @@ var dockerEnv = []string{
 var (
 	envNamePattern = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
 	signalPattern  = regexp.MustCompile(`^SIG[A-Z0-9]+$`)
+	// networkNamePattern matches a docker network name. It never starts
+	// with a dash, so a name cannot become a docker run flag.
+	networkNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 )
+
+// ValidNetworkName reports whether name is a usable docker network name.
+func ValidNetworkName(name string) bool { return networkNamePattern.MatchString(name) }
 
 // runArgs builds the "docker run" arguments for spec.
 func runArgs(spec ContainerSpec) ([]string, error) {
@@ -90,6 +104,17 @@ func runArgs(spec ContainerSpec) ([]string, error) {
 			return nil, err
 		}
 		args = append(args, "--mount", v)
+	}
+	if len(spec.Networks) > 0 {
+		// Only the first network goes on the docker run command line; the
+		// dispatcher connects the rest after the start (docker run takes
+		// one --network).
+		for _, n := range spec.Networks {
+			if !ValidNetworkName(n) {
+				return nil, fmt.Errorf("invalid network name %q", n)
+			}
+		}
+		args = append(args, "--network", spec.Networks[0])
 	}
 	for _, k := range slices.Sorted(maps.Keys(spec.Env)) {
 		if !envNamePattern.MatchString(k) || slices.Contains(dockerEnv, k) {
@@ -212,6 +237,17 @@ func (c *CLI) SignalContainer(ctx context.Context, name, signal string) error {
 	return err
 }
 
+// NetworkConnect attaches the container to an additional network (docker
+// run takes only one --network; the dispatcher connects the further
+// networks of the manager after the start, issue #72).
+func (c *CLI) NetworkConnect(ctx context.Context, network, container string) error {
+	if !ValidNetworkName(network) {
+		return fmt.Errorf("invalid network name %q", network)
+	}
+	_, err := c.run(ctx, "", "network", "connect", network, container)
+	return err
+}
+
 func isNoSuchContainer(err error) bool {
 	return strings.Contains(strings.ToLower(err.Error()), "no such container")
 }
@@ -243,11 +279,18 @@ func parseSelf(out []byte) (SelfInfo, error) {
 			Destination string `json:"Destination"`
 			RW          bool   `json:"RW"`
 		} `json:"Mounts"`
+		NetworkSettings struct {
+			Networks map[string]json.RawMessage `json:"Networks"`
+		} `json:"NetworkSettings"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(out), &raw); err != nil {
 		return SelfInfo{}, fmt.Errorf("parsing container inspect: %w", err)
 	}
 	info := SelfInfo{ImageID: raw.Image, ComposeWorkingDir: raw.Config.Labels[composeWorkingDirLabel]}
+	for name := range raw.NetworkSettings.Networks {
+		info.Networks = append(info.Networks, name)
+	}
+	slices.Sort(info.Networks) // map order is random; keep the template deterministic
 	for _, m := range raw.Mounts {
 		mt := Mount{Type: m.Type, Target: m.Destination, ReadOnly: !m.RW}
 		switch m.Type {

@@ -60,6 +60,10 @@ services:
       # Equivalent to root on the host; see docs/security.md.
       - /var/run/docker.sock:/var/run/docker.sock
       - ./data:/data
+      # Workers join the networks of this container automatically (issue
+      # #72), so repository URLs can use the service names of this compose
+      # project, e.g. rest:http://restserver:8000/mystack when a rest-server
+      # service named "restserver" runs in the same project.
       # Optional, see above:
       # - /etc/stackbelay/secret.key:/run/secrets/stackbelay.key:ro
       # Optional: registry credentials for private images

@@ -26,7 +26,9 @@ type fakeDocker struct {
 	containers map[string]docker.ContainerState
 	removed    []string
 	signals    []string
+	connected  []string
 	runErr     error
+	connectErr error
 }
 
 func (f *fakeDocker) RunContainer(_ context.Context, spec docker.ContainerSpec) (string, error) {
@@ -58,6 +60,16 @@ func (f *fakeDocker) SignalContainer(_ context.Context, name, signal string) err
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.signals = append(f.signals, name+" "+signal)
+	return nil
+}
+
+func (f *fakeDocker) NetworkConnect(_ context.Context, network, container string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.connectErr != nil {
+		return f.connectErr
+	}
+	f.connected = append(f.connected, network+" "+container)
 	return nil
 }
 
@@ -642,6 +654,40 @@ func TestComposeApplyHandoff(t *testing.T) {
 	e.d.Step(ctx)
 	if got := e.job(n.ID); got.State != jobs.StateFailed || !strings.Contains(got.Error, "no repository") {
 		t.Fatalf("unconfirmed without repository: %+v", got)
+	}
+}
+
+// Issue #72: workers join all networks of the manager. The first goes on
+// the docker run command line, the rest are connected after the start; a
+// connect failure ends the job and removes the container.
+func TestWorkerJoinsManagerNetworks(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.d.Template.Networks = []string{"stackbelay_default", "backend"}
+	j := e.submit("web", jobs.TypeBackup, store.JobOptions{})
+	e.d.Step(ctx)
+	if got := e.job(j.ID).State; got != jobs.StateRunning {
+		t.Fatalf("state %s: %+v", got, e.job(j.ID))
+	}
+	spec := e.docker.started[0]
+	if !slices.Equal(spec.Networks, []string{"stackbelay_default", "backend"}) {
+		t.Fatalf("spec networks %v", spec.Networks)
+	}
+	if !slices.Equal(e.docker.connected, []string{"backend " + spec.Name}) {
+		t.Fatalf("connected %v", e.docker.connected)
+	}
+
+	e2 := newEnv(t)
+	e2.d.Template.Networks = []string{"stackbelay_default", "backend"}
+	e2.docker.connectErr = errors.New("no such network")
+	j2 := e2.submit("web", jobs.TypeBackup, store.JobOptions{})
+	e2.d.Step(ctx)
+	got := e2.job(j2.ID)
+	if got.State != jobs.StateFailed || !strings.Contains(got.Error, "joining worker network backend") {
+		t.Fatalf("job %+v", got)
+	}
+	if !slices.Equal(e2.docker.removed, []string{e2.docker.started[0].Name}) {
+		t.Fatalf("removed %v", e2.docker.removed)
 	}
 }
 

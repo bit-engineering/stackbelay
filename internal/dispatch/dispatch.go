@@ -26,6 +26,7 @@ type Containers interface {
 	InspectContainer(ctx context.Context, name string) (docker.ContainerState, error)
 	RemoveContainer(ctx context.Context, name string) error
 	SignalContainer(ctx context.Context, name, signal string) error
+	NetworkConnect(ctx context.Context, network, container string) error
 }
 
 // SnapshotRefresher refreshes a stack's snapshot cache after a job.
@@ -470,6 +471,16 @@ func (d *Dispatcher) start(ctx context.Context, j store.Job) {
 	if _, err := d.Docker.RunContainer(ctx, cs); err != nil {
 		fail("starting worker container", err)
 		return
+	}
+	// docker run takes one --network; connect the further networks of the
+	// manager (issue #72). A worker that cannot reach its repository would
+	// fail the job anyway, so a connect failure ends the job here.
+	for _, network := range cs.Networks[min(1, len(cs.Networks)):] {
+		if err := d.Docker.NetworkConnect(ctx, network, cs.Name); err != nil {
+			d.removeContainer(ctx, cs.Name)
+			fail("joining worker network "+network, err)
+			return
+		}
 	}
 	log.Info("worker started", "container", cs.Name)
 }
