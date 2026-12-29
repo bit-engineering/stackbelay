@@ -36,15 +36,15 @@ Co-Authored-By: Mistral Vibe <vibe@mistral.ai>
 
 ## Issues & workflow
 
-- **One issue per finding; assign a milestone** (in repos that use milestones).
+- **One issue per finding; assign a milestone** — milestones are version-shaped: one open milestone per planned release, named after the version; every issue is assigned to the milestone of the version that resolves it (decision 12).
 - **Design decisions: discuss one at a time in plain chat, then post the decision as an issue comment immediately.**
 - **Close an issue only after push + green CI on the head**; comment naming the commit; verify the closed state via API. **Exception: docs-only changes** (no code touched, previous head green) may close with CI still running — note the exception in the closing comment.
-- Audit-round findings follow the `audit-and-fix` skill's labeling scheme: category label exactly `audit`, priority from severity, `decision` label once a decision is posted.
+- **Org-wide labels: exactly `audit`, `refactoring`, `decision`** (decision 13) — `audit` = audit-round category, `refactoring` = maintainability-round category, `decision` = added once a decision is posted. Priority/effort are native issue fields, never label substitutes; project-specific labels stay per-repo. Round findings follow the skills' labeling schemes (`audit-and-fix`, `maintain-and-fix`).
 
 ## Documentation rules
 
 - **One home per rule:** a rule lives in exactly one file; `AGENTS.md` holds pointers, never copies.
-- **`AGENTS.md` = router + sync manifest:** task-triggered imperative pointers ("before X, read Y and follow it"), `[sync]`/`[project]` pointer types, and the sync line. Agents don't auto-load pointed-to files, so pointers are binding and task-triggered. Project-specific content lives in project files reached via `[project]` pointers.
+- **`AGENTS.md` = router + sync manifest:** task-triggered imperative pointers ("before X, read Y and follow it"), `[sync]`/`[project]` pointer types, and the sync line. Agents don't auto-load pointed-to files, so pointers are binding and task-triggered. Project-specific content lives in project files reached via `[project]` pointers; local modifications of synced files are allowed when they stay diff-friendly (additive; no rewrites of upstream lines).
 - **Hard rule first, explorative text below** — in this file and every task file.
 - **Living document:** every refactoring step updates the docs it touches (definition of done).
 - **Size:** split a file at ~150 lines of markdown text (images excluded) or when it covers two distinct tasks, whichever comes first. Images live as separate files, never inlined.

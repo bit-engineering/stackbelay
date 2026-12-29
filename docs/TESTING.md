@@ -13,4 +13,4 @@
 
 ## This repo (conventions)
 
-Docs and shell scripts only — no test suite. The sync script is tested end-to-end against a scratch project before every change to it (clean apply, conflict warning, advance, no-changes case, `[project]` files untouched). Changes are reviewed in chat and recorded in the decision log (issue #1).
+Docs and shell scripts only. Gates before every push: `bash scripts/test-conventions-sync.sh` — 13 assertions, end-to-end against a scratch project (clean apply, version-row release classification, TOCTOU/diff-head pinning, conflict warning, no-changes case, `[project]` files untouched, advance-without-check error) — plus `bash -n` on each script. The test script runs before every change to `scripts/conventions-sync.sh`. Changes are reviewed in chat and recorded in the decision log (issue #1).
