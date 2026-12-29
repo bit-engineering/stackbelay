@@ -6,18 +6,35 @@ All notable changes to StackBelay. The format is based on
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-29
+
+### Breaking
+
+- **Image path renamed with the GitHub org move** (5dace7d): new images
+  are published to `ghcr.io/bit-engineering/stackbelay` instead of
+  `ghcr.io/mb512/stackbelay`; the old path receives no new images. The Go
+  module moved to `github.com/bit-engineering/stackbelay` as well.
+  **Action required:** update the `image:` lines in your compose files to
+  the new path (see `deploy/compose.example.yml`).
+
 ### Changed
 
-- **Conventions v0.1.0 adopted** (#75): process docs, shared skills and the
-  sync tool copied from bit-engineering/conventions; `AGENTS.md` manifest
-  added; workflow migrated to dev-main (`main` + `dev` branches, CI on dev
-  pushes).
+- **Conventions adopted** (#75): process docs, shared skills and the sync
+  tool copied from bit-engineering/conventions (v0.1.0, since updated to
+  v0.1.1); `AGENTS.md` manifest added; workflow migrated to dev-main
+  (`main` + `dev` branches, CI on dev pushes).
 
 - **Restores start the image versions from backup time by default**: the
   restore page now preselects the pinned versions for every restore, not
   only for snapshots of another host. Starting with the tags from
   `compose.yml` is still available. If a recorded image can no longer be
   pulled, the stack stays stopped after the restore.
+
+- **Admin tables redesigned** (#67, #68, #69): the cleanup preview's
+  unused-images table and the admin audit log become panels with status
+  pills, relative times (absolute timestamp as secondary text) and a fixed
+  column layout, so long detail content no longer squeezes the other
+  columns.
 
 ### Fixed
 
@@ -32,6 +49,23 @@ All notable changes to StackBelay. The format is based on
   waits up to `STACKBELAY_LOCK_WAIT` (default 30 min, `0` = as before) and
   says so in the job log. A backup or update that still finds the
   repository locked ends before stopping the stack, with a clear error.
+
+- **Login rate limit no longer locks out legitimate users** (#63): the
+  limiter is now keyed on username + client IP instead of username alone,
+  so an attacker spamming failed logins only locks out their own IP. Without
+  trusted PROXY protocol (#62) all clients share the reverse proxy's IP —
+  set `STACKBELAY_PROXY_TRUSTED_IPS` when running behind a proxy.
+
+- **Stopped orphan containers no longer mark a stack degraded** (397429f):
+  a stopped container of a service that is not in the compose file (left
+  behind by a compose change or an inactive profile) no longer counts as
+  not running; only configured services must run. A running container of
+  another service still counts, an unhealthy or restarting one is still a
+  problem.
+
+- **Overview page widened** (422e2b4): the page uses up to 80rem so the
+  stack list's last column (update badge, standby note) stays visible;
+  narrow screens keep the horizontal scroll.
 
 ### Added
 
@@ -77,6 +111,18 @@ All notable changes to StackBelay. The format is based on
   requests that URL once a minute while it works, so a dead man's switch
   such as Healthchecks.io reports a manager that is down.
 
+- **Container logs of jobs** (#61, #64, #65, #66): every job captures its
+  containers' logs while it runs, and the job page renders them like the
+  live log view — with container filter checkboxes, a text filter and a
+  download link for the raw, complete log.
+
+- **PROXY protocol v1/v2/v2-ssl** (#62): with `STACKBELAY_PROXY_TRUSTED_IPS`
+  set to the reverse proxy's addresses (comma-separated IPs/CIDRs), the
+  manager trusts PROXY protocol headers from those peers and sees the real
+  client IPs; empty (default) ignores PROXY headers. Needed behind
+  Traefik/HAProxy/nginx with PROXY protocol enabled, and so the login rate
+  limit (#63) can tell clients apart.
+
 ## [0.1.0] - 2026-11-24
 
 First release. StackBelay backs up Docker Compose stacks to
@@ -120,5 +166,6 @@ with a backup and automatic rollback. See the README for the setup.
   rest-server. Retention is left to the repository owner, e.g. with
   [BelayPoint](https://github.com/bit-engineering/belaypoint).
 
-[Unreleased]: https://github.com/bit-engineering/stackbelay/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/bit-engineering/stackbelay/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/bit-engineering/stackbelay/releases/tag/v0.2.0
 [0.1.0]: https://github.com/bit-engineering/stackbelay/releases/tag/v0.1.0
