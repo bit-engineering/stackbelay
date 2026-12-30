@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"sync"
 	"syscall"
 	"time"
 	_ "time/tzdata" // embeds the time zone database: TZ (schedules) works without /usr/share/zoneinfo
@@ -74,6 +75,24 @@ func run(ctx context.Context, getenv func(string) string, readFile func(string) 
 		return 1
 	}
 	defer st.Close()
+
+	// All background loops run under one WaitGroup and a derived
+	// context. Every return path cancels them and waits for them
+	// (bounded) before the deferred st.Close() — this defer is
+	// registered after it, so it runs first — so no loop writes to a
+	// closed store, on the shutdown path and on a server failure.
+	var loops sync.WaitGroup
+	loopCtx, stopLoops := context.WithCancel(ctx)
+	defer func() {
+		stopLoops()
+		done := make(chan struct{})
+		go func() { loops.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(shutdownTimeout):
+			log.Warn("background loops still running after the shutdown timeout; closing the store anyway")
+		}
+	}()
 
 	if err := auth.EnsureInitialAdmin(ctx, st, stderr, log); err != nil {
 		log.Error("starting manager: initial admin", "error", err)
@@ -200,14 +219,23 @@ func run(ctx context.Context, getenv func(string) string, readFile func(string) 
 		ready(ln.Addr().String())
 	}
 
-	go cleanupSessions(ctx, st, log)
-	go rediscoverStacks(ctx, cfg.StacksRoot, st, log, discovered)
+	// startLoop runs a background loop under the WaitGroup above.
+	startLoop := func(f func()) {
+		loops.Add(1)
+		go func() {
+			defer loops.Done()
+			f()
+		}()
+	}
+
+	startLoop(func() { cleanupSessions(loopCtx, st, log) })
+	startLoop(func() { rediscoverStacks(loopCtx, cfg.StacksRoot, st, log, discovered) })
 	if disp != nil {
-		go disp.Run(ctx)
+		startLoop(func() { disp.Run(loopCtx) })
 	}
 	if sched != nil {
 		log.Info("scheduler started", "time_zone", time.Now().Format("MST -07:00"))
-		go sched.Run(ctx)
+		startLoop(func() { sched.Run(loopCtx) })
 	}
 	// Notifications of failed jobs (issues #47, #56): sends the outbox the
 	// job results fill. It runs even while notifications are off, to drain
@@ -219,13 +247,13 @@ func run(ctx context.Context, getenv func(string) string, readFile func(string) 
 		// The topic is not logged: on a public server it is the only secret.
 		log.Info("notifications of failed jobs on", "server", cfg.NtfyServer)
 	}
-	go notifier.Run(ctx)
+	startLoop(func() { notifier.Run(loopCtx) })
 	// Heartbeat (issue #57): GET of a dead man's switch URL once a minute
 	// while the database answers. The URL is a secret, so it is not logged.
 	if cfg.HeartbeatURL != "" {
 		hb := &heartbeat{URL: cfg.HeartbeatURL, Check: st.Ping, Logger: log}
 		log.Info("heartbeat on", "interval", heartbeatInterval.String())
-		go hb.run(ctx, heartbeatInterval)
+		startLoop(func() { hb.run(loopCtx, heartbeatInterval) })
 	}
 
 	select {
