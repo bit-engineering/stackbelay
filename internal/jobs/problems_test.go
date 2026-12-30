@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bit-engineering/stackbelay/internal/docker"
 	"github.com/bit-engineering/stackbelay/internal/snapshot"
@@ -129,9 +130,12 @@ func TestChangeStateDelta(t *testing.T) {
 		},
 		{
 			// Timeout on a service that was fine before: a new problem.
+			// The wait ends by its real deadline; the timeout is
+			// decided by the wait's context, not by the error.
 			name: "settle timeout on a fine service",
 			setup: func(e *env) {
-				e.docker.failOn["WaitHealthy"] = fmt.Errorf("services not healthy: app: %w", context.DeadlineExceeded)
+				e.p.UpdateHealthTimeout = 50 * time.Millisecond
+				e.docker.waitHealthyKill = fmt.Errorf("services not healthy: app: %w", context.DeadlineExceeded)
 				withDB(e, func(s *docker.ServiceState) {}) // db unchanged
 				e.docker.afterUp[0].Health = "starting"    // app still starting
 			},

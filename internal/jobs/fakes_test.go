@@ -69,6 +69,13 @@ type fakeDocker struct {
 	// tests model new and pre-existing problems with it (the state-delta
 	// capture, imagesChanged and the restore all see it).
 	afterUp []docker.ServiceState
+	// waitHealthyKill, if set, makes the next WaitHealthy call block
+	// until its context ends and then return this error — like a
+	// "compose ps" killed at the health-wait deadline, which reports
+	// only "signal: killed" and wraps no context error.
+	// One-shot: the rollback's restart wait runs with a fresh context
+	// and must succeed.
+	waitHealthyKill error
 	// images is returned by ConfiguredImages.
 	images map[string]docker.ConfiguredImage
 }
@@ -187,6 +194,12 @@ func (f *fakeDocker) ImageExists(ctx context.Context, ref string) (bool, error) 
 
 func (f *fakeDocker) WaitHealthy(ctx context.Context, dir string, services []string) error {
 	f.calls.add("docker.WaitHealthy")
+	if f.waitHealthyKill != nil {
+		err := f.waitHealthyKill
+		f.waitHealthyKill = nil // one-shot, see the field comment
+		<-ctx.Done()
+		return err
+	}
 	return f.fail("WaitHealthy")
 }
 

@@ -438,7 +438,16 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 				return res, nil
 			}
 		} else {
-			afterProblems := afterProblemSet(after, verify, errors.Is(failure, context.DeadlineExceeded))
+			// The timeout is decided by the health wait's context, not
+			// by the error: a "compose ps" killed at the deadline
+			// reports only "signal: killed", which wraps no context
+			// error.
+			timedOut := false
+			var hwe *healthWaitError
+			if errors.As(failure, &hwe) {
+				timedOut = hwe.timedOut
+			}
+			afterProblems := afterProblemSet(after, verify, timedOut)
 			fresh := newProblems(beforeProblems, afterProblems)
 			if len(fresh) == 0 {
 				// No new problem: accept the change. With pre-existing
@@ -574,6 +583,21 @@ func (p *Pipeline) ephemeralRollback(ctx context.Context, log *slog.Logger, stac
 	return nil
 }
 
+// healthWaitError is the failure of the health wait in upAndVerify.
+// timedOut reports whether the wait ended by its deadline, decided by
+// the wait's context (hctx.Err()), not by the error text: a command
+// killed at the deadline (a running "compose ps") reports only
+// "signal: killed", which wraps neither context.DeadlineExceeded nor
+// context.Canceled. runChange upgrades the services the wait was still
+// waiting for to problems only on a timeout (afterProblemSet).
+type healthWaitError struct {
+	err      error
+	timedOut bool
+}
+
+func (e *healthWaitError) Error() string { return e.err.Error() }
+func (e *healthWaitError) Unwrap() error { return e.err }
+
 // upAndVerify recreates the services in start with "compose up" and waits
 // until those in verify run (and are healthy, if they have a
 // healthcheck). It reports whether a failure came from the health
@@ -600,7 +624,10 @@ func (p *Pipeline) upAndVerify(ctx context.Context, log *slog.Logger, dir string
 	log.Info("waiting until the services run and are healthy", "services", verify)
 	p.phase("waiting until healthy")
 	if err := p.Docker.WaitHealthy(hctx, dir, verify); err != nil {
-		return true, fmt.Errorf("stack is not healthy: %w", err)
+		return true, &healthWaitError{
+			err:      fmt.Errorf("stack is not healthy: %w", err),
+			timedOut: errors.Is(hctx.Err(), context.DeadlineExceeded),
+		}
 	}
 	return false, nil
 }

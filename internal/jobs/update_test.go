@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bit-engineering/stackbelay/internal/docker"
 	"github.com/bit-engineering/stackbelay/internal/snapshot"
@@ -131,6 +132,22 @@ func TestUpdate(t *testing.T) {
 				e.docker.services[0].Health = "unhealthy" // before AND after
 			},
 			wantCalls: []string{svcs, pull, cmp, stop, up, healthy, delta, after},
+		},
+		{
+			// The health-wait deadline kills a running "compose ps";
+			// the error is "signal: killed" and wraps no context error.
+			// The timeout must be decided by the wait's context, not
+			// the error: app still "starting" when the deadline hits
+			// counts as a new problem, and the change is not accepted.
+			name: "health wait killed at the deadline: starting counts as a new problem",
+			setup: func(e *env) {
+				e.p.UpdateHealthTimeout = 50 * time.Millisecond
+				e.docker.waitHealthyKill = errors.New("signal: killed")
+				e.docker.afterUp = append([]docker.ServiceState(nil), e.docker.services...)
+				e.docker.afterUp[0].Health = "starting"
+			},
+			wantCalls: []string{svcs, pull, cmp, stop, up, healthy, delta},
+			wantErr:   "not rolled back (continue-without)",
 		},
 		{
 			// The running image changed (pulled now or by another stack's
