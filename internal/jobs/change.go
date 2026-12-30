@@ -522,6 +522,15 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 func (p *Pipeline) snapshotFallback(dctx context.Context, log *slog.Logger, stack stacks.Stack, rest []string, reflinkErr error) (method, snap string, err error) {
 	reasons := []string{"reflink: " + reflinkErr.Error()}
 	for _, m := range rest {
+		// The downtime timeout decides, not the error: an entry that
+		// failed because the deadline expired (a copy killed mid-run
+		// reports only "signal: killed", which wraps no context error)
+		// must not degrade the chain to the next entry — above all not
+		// to continue-without. The job fails like any other
+		// downtime-timeout failure.
+		if err := dctx.Err(); err != nil {
+			return "", "", fmt.Errorf("the snapshot fallback stopped at the downtime timeout (%s): %w", reasons[0], err)
+		}
 		switch m {
 		case snapshot.MethodTar:
 			log.Info("taking tar snapshot (fallback after the reflink failure)")

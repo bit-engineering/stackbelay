@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bit-engineering/stackbelay/internal/docker"
 	"github.com/bit-engineering/stackbelay/internal/snapshot"
@@ -130,6 +131,29 @@ func TestChangeReflinkSnapshotFallbackExhausted(t *testing.T) {
 	joined := strings.Join(e.calls.list(), "\n")
 	if !strings.Contains(joined, "docker.Stop") || !strings.Contains(joined, "docker.Start") {
 		t.Errorf("the stopped stack was not started again:\n%s", joined)
+	}
+}
+
+// TestChangeReflinkSnapshotFallbackDowntimeTimeout: the reflink copy is
+// killed by the downtime deadline ("signal: killed", no context error in
+// the message) — the fallback chain must not degrade to the next entry,
+// above all not to continue-without: the job fails like any other
+// downtime-timeout failure and the old containers start again.
+func TestChangeReflinkSnapshotFallbackDowntimeTimeout(t *testing.T) {
+	e := newEnv(t)
+	e.p.DowntimeTimeout = 50 * time.Millisecond
+	e.reflink.copyKill = errors.New("signal: killed")
+	c := change{name: "update", methods: []string{snapshot.MethodReflink, snapshot.MethodTar, snapshot.MethodNone}, apply: okApply}
+	_, err := e.p.runChange(context.Background(), e.stack, c)
+	if err == nil || !strings.Contains(err.Error(), "downtime timeout") {
+		t.Fatalf("err = %v, want the downtime timeout", err)
+	}
+	joined := strings.Join(e.calls.list(), "\n")
+	if !strings.Contains(joined, "docker.Stop") || !strings.Contains(joined, "docker.Start") {
+		t.Errorf("the stopped stack was not started again:\n%s", joined)
+	}
+	if strings.Contains(joined, "docker.Up") {
+		t.Errorf("the change ran although no rollback point was taken:\n%s", joined)
 	}
 }
 

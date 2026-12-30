@@ -302,14 +302,19 @@ func (f *fakeRestic) Node(ctx context.Context, repo restic.Repo, id, path string
 	return n, f.failOn["Node"]
 }
 
-// fakeReflink is a fake snapshot.Reflinker (issue #78): the probe, copy
-// and restore errors are configurable, every call is recorded.
+// fakeReflink is a fake snapshot.Reflinker: the probe, copy and restore
+// errors are configurable, every call is recorded.
 type fakeReflink struct {
 	calls             *calls
 	probeErr, copyErr error
-	restoreErr        error
-	copied, restored  bool
-	restoreExclude    []string
+	// copyKill, if set, makes Copy block until its context ends and
+	// then return this error — like a reflink copy killed at the
+	// downtime deadline, which reports only "signal: killed" and wraps
+	// no context error.
+	copyKill         error
+	restoreErr       error
+	copied, restored bool
+	restoreExclude   []string
 }
 
 func (f *fakeReflink) Probe(stackDir string) error {
@@ -319,6 +324,10 @@ func (f *fakeReflink) Probe(stackDir string) error {
 
 func (f *fakeReflink) Copy(ctx context.Context, stackDir string) error {
 	f.calls.add("reflink.Copy")
+	if f.copyKill != nil {
+		<-ctx.Done()
+		return f.copyKill
+	}
 	if f.copyErr != nil {
 		return f.copyErr
 	}
