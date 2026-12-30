@@ -3,6 +3,7 @@ package snapshot
 import (
 	"archive/tar"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -116,9 +117,13 @@ func TestTarRoundTrip(t *testing.T) {
 	if target, err := os.Readlink(filepath.Join(stack, "link")); err != nil || target != "compose.yml" {
 		t.Errorf("symlink not restored: %q %v", target, err)
 	}
-	// Like the restic rollback, files created after the snapshot stay.
-	if _, err := os.Stat(filepath.Join(stack, "new.txt")); err != nil {
-		t.Errorf("new.txt should stay: %v", err)
+	// Like the restic rollback, files created after the snapshot are removed.
+	if _, err := os.Stat(filepath.Join(stack, "new.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("new.txt should have been removed by the restore: %v", err)
+	}
+	// The snapshot directory itself is never touched by a restore.
+	if _, err := os.Stat(filepath.Join(Dir(stack), TarFile)); err != nil {
+		t.Errorf("snapshot dir touched by restore: %v", err)
 	}
 
 	if err := Cleanup(stack); err != nil {

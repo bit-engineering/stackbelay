@@ -19,6 +19,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/klauspost/compress/zstd"
@@ -146,10 +147,11 @@ func Tar(ctx context.Context, stackDir string) error {
 	return nil
 }
 
-// TarRestore extracts the tar.zst snapshot back over stackDir: every entry
-// of the snapshot is rewritten with its recorded mode. Like the restic
-// rollback, files created after the snapshot was taken are left in place.
-// The snapshot directory itself is never touched.
+// TarRestore extracts the tar.zst snapshot back over stackDir so the
+// directory matches the snapshot again: every entry is rewritten with its
+// recorded mode, and entries not in the snapshot are removed — the same
+// in-place semantics as the restic rollback. The snapshot directory
+// itself is never touched.
 func TarRestore(ctx context.Context, stackDir string) error {
 	f, err := os.Open(filepath.Join(Dir(stackDir), TarFile))
 	if err != nil {
@@ -162,21 +164,27 @@ func TarRestore(ctx context.Context, stackDir string) error {
 	}
 	defer zr.Close()
 	tr := tar.NewReader(zr)
+	seen := map[string]bool{}
+	dir := Dir(stackDir)
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return nil
+			break
 		}
 		if err != nil {
 			return fmt.Errorf("reading the snapshot: %w", err)
 		}
-		name := filepath.FromSlash(hdr.Name)
+		name := strings.TrimSuffix(filepath.FromSlash(hdr.Name), string(os.PathSeparator))
 		if name == "" || filepath.IsAbs(name) || name == ".." ||
 			strings.HasPrefix(name, ".."+string(os.PathSeparator)) {
 			return fmt.Errorf("unsafe path in snapshot: %q", hdr.Name)
+		}
+		seen[name] = true
+		for parent := filepath.Dir(name); parent != "."; parent = filepath.Dir(parent) {
+			seen[parent] = true
 		}
 		target := filepath.Join(stackDir, name)
 		mode := os.FileMode(hdr.Mode) & 0o7777
@@ -219,6 +227,44 @@ func TarRestore(ctx context.Context, stackDir string) error {
 			}
 		}
 	}
+
+	// Second pass: remove what is not in the snapshot (deepest directories
+	// last), so the stack directory matches the snapshot again. The
+	// snapshot directory itself is skipped.
+	var extraDirs []string
+	walkErr := filepath.WalkDir(stackDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if path == dir {
+			return filepath.SkipDir
+		}
+		rel, err := filepath.Rel(stackDir, path)
+		if err != nil || rel == "." {
+			return err
+		}
+		if seen[rel] {
+			return nil
+		}
+		if d.IsDir() {
+			extraDirs = append(extraDirs, path)
+			return nil
+		}
+		return os.Remove(path)
+	})
+	if walkErr != nil {
+		return fmt.Errorf("removing entries not in the snapshot: %w", walkErr)
+	}
+	slices.SortFunc(extraDirs, func(a, b string) int { return len(b) - len(a) })
+	for _, d := range extraDirs {
+		if err := os.Remove(d); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("removing directory not in the snapshot: %w", err)
+		}
+	}
+	return nil
 }
 
 // Cleanup removes the snapshot directory (after success or revert, issue #76).

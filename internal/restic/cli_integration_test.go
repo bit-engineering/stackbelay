@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/bit-engineering/stackbelay/internal/snapshot"
 )
 
 func TestCLIIntegration(t *testing.T) {
@@ -161,5 +163,49 @@ func TestCLIRestoreInPlace(t *testing.T) {
 		if err := c.Restore(ctx, repo, id, stack, stack, []string{bad}); err == nil {
 			t.Errorf("exclude %q accepted", bad)
 		}
+	}
+}
+
+// Issue #76: the ephemeral snapshot directory inside the stack directory
+// is never backed up, even when it exists (retained after a failed change
+// without revert).
+func TestBackupExcludesSnapshotDir(t *testing.T) {
+	if _, err := exec.LookPath("restic"); err != nil {
+		t.Skip("restic not in PATH")
+	}
+	ctx := context.Background()
+	tmp := t.TempDir()
+	pwFile := filepath.Join(tmp, "pw")
+	if err := os.WriteFile(pwFile, []byte("integration-test-pw\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repo := Repo{Location: filepath.Join(tmp, "repo"), Env: []string{"RESTIC_PASSWORD_FILE=" + pwFile}}
+	c := &CLI{}
+	if err := c.Init(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+	stack := filepath.Join(tmp, "stacks", "web")
+	if err := os.MkdirAll(filepath.Join(stack, snapshot.DirName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stack, snapshot.DirName, snapshot.TarFile), []byte("fake snapshot"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stack, "compose.yml"), []byte("services: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	id, err := c.Backup(ctx, repo, stack, BackupOptions{Host: "test-host"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(tmp, "restore")
+	if err := c.Restore(ctx, repo, id, stack, target, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(target, "compose.yml")); err != nil {
+		t.Errorf("compose.yml missing from the backup: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(target, snapshot.DirName)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("snapshot dir was backed up: %v", err)
 	}
 }

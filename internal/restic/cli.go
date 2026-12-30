@@ -16,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/bit-engineering/stackbelay/internal/snapshot"
 )
 
 // CLI implements Runner by running the restic binary.
@@ -418,6 +420,10 @@ func (c *CLI) Backup(ctx context.Context, repo Repo, path string, opts BackupOpt
 	if opts.Parent != "" {
 		args = append(args, "--parent", opts.Parent)
 	}
+	// Never back up StackBelay's own ephemeral snapshot directory (issue
+	// #76): it is not user data, and a snapshot retained after a failed
+	// change without revert must not end up in later backups.
+	args = append(args, "--exclude", filepath.Join(path, snapshot.DirName))
 	args = append(args, "--", path)
 
 	var snapshotID string
