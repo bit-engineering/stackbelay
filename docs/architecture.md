@@ -507,27 +507,28 @@ the start.
 
 Job type `update` (`Pipeline.Update`, update right), same queue, lock and
 log as every job. The rollback method comes from the stack's
-rollback-method list (issue #76) — the checked methods in the fixed
-canonical order `restic → tar → none`: the dispatcher builds the chain of
-entries available by configuration (plus the dropped entries with their
-reasons, `Spec.MethodDrops`), the worker walks it at job start and the
-first **tried** entry wins (`Pipeline.resolveMethod`):
+rollback-method list (issue #76/#78) — the checked methods in the fixed
+canonical order `restic → reflink → tar → none`: the dispatcher builds the
+chain of entries available by configuration (plus the dropped entries
+with their reasons, `Spec.MethodDrops`), the worker walks it at job start
+and the first **tried** entry wins (`Pipeline.resolveMethod`):
 
-1. Preflight: a retained tar snapshot from a previous failed change
-   refuses the job (manual recovery first); an incomplete restore
-   (`stacks.IncompleteMarker`) refuses it too. Then the chain walk:
-   `restic` needs a reachable repository ("no repository configured" and
-   "unreachable" are the same case — the entry is skipped and the next
-   one wins); `tar` always works; `none` runs without a rollback point —
-   the manager put it in the chain only behind the issue #77 env gate
-   and the guarded settings-UI edit, so reaching it runs. Entries
-   unavailable by configuration (drops) are not tried: info-logged with
-   their reason, not counted as positions. Logging follows the tried
-   position: the first tried entry winning logs at info (standing
-   configuration); a later tried entry winning logs exactly one warning
-   with the reasons (runtime degradation); an exhausted chain fails the
-   job before anything changes, naming every reason including the drops.
-   The stack must have running services. Write
+1. Preflight: a retained ephemeral snapshot (tar file or reflink
+   directory) from a previous failed change refuses the job (manual
+   recovery first); an incomplete restore (`stacks.IncompleteMarker`)
+   refuses it too. Then the chain walk: `restic` needs a reachable
+   repository and `reflink` a FICLONE-capable filesystem (walk-time
+   probe) — "not configured" and "unreachable/unsupported" are the same
+   case: the entry is skipped and the next one wins; `tar` always works;
+   `none` runs without a rollback point — the manager put it in the chain
+   only behind the issue #77 env gate and the guarded settings-UI edit,
+   so reaching it runs. Entries unavailable by configuration (drops) are
+   not tried: info-logged with their reason, not counted as positions.
+   Logging follows the tried position: the first tried entry winning logs
+   at info (standing configuration); a later tried entry winning logs
+   exactly one warning with the reasons (runtime degradation); an
+   exhausted chain fails the job before anything changes, naming every
+   reason including the drops. The stack must have running services. Write
    `metadata.txt` (the versions **before** the update).
 2. `docker compose pull --ignore-buildable --quiet -- <running services>`
    while the stack runs; failure ends the job with nothing changed. Then per
@@ -538,28 +539,31 @@ first **tried** entry wins (`Pipeline.resolveMethod`):
    nothing stopped).
 3. With `restic`: pre-stop snapshot. Then the downtime slot.
 4. `compose stop`.
-5. Rollback point: with `restic`, the final snapshot; with `tar`, a
-   tar.zst snapshot inside the stack directory (`.stackbelay-snapshot/`,
-   excluded from restic backups). Failure in 4–5 (or cancel before 6):
-   `compose start` of the old containers, job fails.
+5. Rollback point: with `restic`, the final snapshot; with `reflink`, a
+   FICLONE copy inside the stack directory (`.stackbelay-snapshot/reflink/`,
+   issue #78) — a filesystem boundary during the copy fails the entry and
+   the chain continues with the next entry (tar, then none), loud; with
+   `tar`, a tar.zst snapshot inside the stack directory
+   (`.stackbelay-snapshot/`, excluded from restic backups). Failure in 4–5
+   (or cancel before 6): `compose start` of the old containers, job fails.
 6. `compose up --detach --force-recreate -- <running services>`, then wait
    until every service runs and is healthy (5 min; exited or unhealthy
    fails at once). `result.images_changed` lists the services now running
    another image id; their previous image ids go into
    `result.replaced_images` (kept by the host cleanup for a while).
 7. Failure in 6:
-   - with `restic` or `tar`: **automatic rollback** = restore of the
-     rollback point, without safety snapshot, with pinned images (also
-     after a cancel during 6; own 2 h limit). `result.rolled_back`.
-     The tar snapshot is deleted after the rollback; `restic` snapshots
-     stay in the repository.
+   - with `restic`, `reflink` or `tar`: **automatic rollback** = restore
+     of the rollback point, without safety snapshot, with pinned images
+     (also after a cancel during 6; own 2 h limit). `result.rolled_back`.
+     The tar snapshot and the reflink directory are deleted after the
+     rollback; `restic` snapshots stay in the repository.
    - with `none`: **no rollback**, not even starting the old images
      (a new version may have migrated data). The stack stays as it is.
 
-The tar snapshot is deleted after a success or a completed rollback and
-retained after a failed change without rollback, a cancellation or a
-timeout (manual recovery point; it refuses the next change until
-recovered or removed). `none` entries are only addable behind
+The tar snapshot and the reflink directory are deleted after a success or
+a completed rollback and retained after a failed change without rollback,
+a cancellation or a timeout (manual recovery point; they refuse the next
+change until recovered or removed). `none` entries are only addable behind
 `STACKBELAY_ALLOW_NO_BACKUP` with the settings-UI confirmation dialog
 (issue #77); while the env is unset they are dropped from chains.
 Locally built images are not rebuilt.

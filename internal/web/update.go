@@ -128,7 +128,7 @@ func (s *Server) loadUpdatePage(w http.ResponseWriter, r *http.Request) (updateP
 		s.internalError(w, r, "loading repository", err)
 		return updatePage{}, st, false
 	}
-	sel := st.SelectMethods(hasRepo, s.AllowNoBackup)
+	sel := st.SelectMethods(hasRepo, s.AllowNoBackup, s.reflinkOK(st))
 	page := updatePage{
 		Stack:       st,
 		CSRF:        authFrom(r.Context()).Session.CSRFToken,

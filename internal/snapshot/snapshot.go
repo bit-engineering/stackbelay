@@ -35,9 +35,10 @@ const TarFile = "snapshot.tar.zst"
 // Rollback methods of the ordered list (issue #76): at job start the first
 // checked and available method wins.
 const (
-	MethodRestic = "restic" // restic snapshot of the configured repository
-	MethodTar    = "tar"    // tar.zst copy inside the stack directory
-	MethodNone   = "none"   // continue without (DANGEROUS, gated by issue #77)
+	MethodRestic  = "restic"  // restic snapshot of the configured repository
+	MethodReflink = "reflink" // FICLONE copy inside the stack directory (issue #78)
+	MethodTar     = "tar"     // tar.zst copy inside the stack directory
+	MethodNone    = "none"    // continue without (DANGEROUS, gated by issue #77)
 )
 
 // Dir returns the snapshot directory inside the stack directory.
@@ -62,11 +63,11 @@ func Tar(ctx context.Context, stackDir string) error {
 		return fmt.Errorf("creating temporary snapshot: %w", err)
 	}
 	tmpName := tmp.Name()
-	defer os.Remove(tmpName) // no-op after the rename
+	defer func() { _ = os.Remove(tmpName) }() // no-op after the rename
 
 	zw, err := zstd.NewWriter(tmp)
 	if err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return fmt.Errorf("creating zstd writer: %w", err)
 	}
 	tw := tar.NewWriter(zw)
@@ -109,7 +110,7 @@ func Tar(ctx context.Context, stackDir string) error {
 			if err := tw.WriteHeader(hdr); err != nil {
 				return err
 			}
-			f, err := os.Open(path)
+			f, err := os.Open(path) //nolint:gosec // G304: path comes from walking the stack directory itself
 			if err != nil {
 				return err
 			}
@@ -124,18 +125,18 @@ func Tar(ctx context.Context, stackDir string) error {
 		}
 	})
 	if walkErr != nil {
-		tw.Close()
-		zw.Close()
-		tmp.Close()
+		_ = tw.Close()
+		_ = zw.Close()
+		_ = tmp.Close()
 		return fmt.Errorf("walking the stack directory: %w", walkErr)
 	}
 	if err := tw.Close(); err != nil {
-		zw.Close()
-		tmp.Close()
+		_ = zw.Close()
+		_ = tmp.Close()
 		return fmt.Errorf("finishing the tar archive: %w", err)
 	}
 	if err := zw.Close(); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return fmt.Errorf("finishing the zstd stream: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
@@ -206,7 +207,9 @@ func TarRestore(ctx context.Context, stackDir string, exclude []string) error {
 			seen[parent] = true
 		}
 		target := filepath.Join(stackDir, name)
-		mode := os.FileMode(hdr.Mode) & 0o7777
+		// Mask in int64 before the conversion: the mode is bounded to 12
+		// bits, so the int64 -> uint32 conversion cannot overflow.
+		mode := os.FileMode(hdr.Mode & 0o7777)
 		switch hdr.Typeflag {
 		case tar.TypeDir:
 			if err := os.MkdirAll(target, mode); err != nil {
@@ -216,7 +219,7 @@ func TarRestore(ctx context.Context, stackDir string, exclude []string) error {
 				return err
 			}
 		case tar.TypeSymlink:
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { //nolint:gosec // G301: parent directories stay traversable for the stack's containers
 				return err
 			}
 			if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
@@ -226,14 +229,14 @@ func TarRestore(ctx context.Context, stackDir string, exclude []string) error {
 				return err
 			}
 		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { //nolint:gosec // G301: parent directories stay traversable for the stack's containers
 				return err
 			}
-			out, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+			out, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode) //nolint:gosec // G304: target is built from the snapshot entry names, validated above
 			if err != nil {
 				return err
 			}
-			_, copyErr := io.Copy(out, tr)
+			_, copyErr := io.Copy(out, tr) //nolint:gosec // G110: tr reads only our own snapshot files (written by Tar), not attacker input
 			closeErr := out.Close()
 			if copyErr != nil {
 				return copyErr
@@ -278,7 +281,7 @@ func TarRestore(ctx context.Context, stackDir string, exclude []string) error {
 			extraDirs = append(extraDirs, path)
 			return nil
 		}
-		return os.Remove(path)
+		return os.Remove(path) //nolint:gosec // G122: path comes from walking the stack directory itself
 	})
 	if walkErr != nil {
 		return fmt.Errorf("removing entries not in the snapshot: %w", walkErr)

@@ -220,7 +220,7 @@ func (s Spec) Validate() error {
 		return fmt.Errorf("invalid download limit %d KiB/s", s.LimitDownloadKiB)
 	}
 	for _, m := range s.Methods {
-		if m != snapshot.MethodRestic && m != snapshot.MethodTar && m != snapshot.MethodNone {
+		if m != snapshot.MethodRestic && m != snapshot.MethodReflink && m != snapshot.MethodTar && m != snapshot.MethodNone {
 			return fmt.Errorf("invalid rollback method %q", truncate(m))
 		}
 	}

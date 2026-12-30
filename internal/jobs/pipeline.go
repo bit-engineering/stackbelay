@@ -10,6 +10,7 @@ import (
 
 	"github.com/bit-engineering/stackbelay/internal/docker"
 	"github.com/bit-engineering/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/snapshot"
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 )
 
@@ -43,7 +44,11 @@ type ContainerLogPiper interface {
 type Pipeline struct {
 	Docker docker.Client
 	Restic restic.Runner
-	Repo   restic.Repo
+	// Reflink is the reflink snapshot engine (issue #78); nil makes the
+	// reflink chain entry unavailable. The worker wires snapshot.Engine{},
+	// tests a fake.
+	Reflink snapshot.Reflinker
+	Repo    restic.Repo
 	// Host is passed to restic as --host. Required: inside the worker
 	// container os.Hostname() is a random container id.
 	Host   string

@@ -17,9 +17,10 @@ All notable changes to StackBelay. The format is based on
   their rollback-method list (Settings tab) and
   `STACKBELAY_ALLOW_NO_BACKUP=true` in the manager's environment.
   Stacks whose update schedules ran without backup under 0.1 do **not**
-  keep that opt-in: they get the default list `restic,tar` (a tar
-  snapshot — safer, but it costs space and downtime). To continue
-  without a rollback point, set the env var and check `none` yourself.
+  keep that opt-in: they get the default list `restic,reflink,tar` (a tar
+  snapshot, reflink on supporting filesystems — safer, but it costs space
+  and downtime). To continue without a rollback point, set the env var
+  and check `none` yourself.
 
 - **Image path renamed with the GitHub org move** (5dace7d): new images
   are published to `ghcr.io/bit-engineering/stackbelay` instead of
@@ -82,21 +83,35 @@ All notable changes to StackBelay. The format is based on
 
 - **Ephemeral rollback methods for change jobs** (#76): updates and
   compose applies no longer depend on the restic repository alone. Every
-  stack has a rollback-method list (default `restic,tar`) — the checked
-  methods in the fixed canonical order `restic → tar → none`. At job
-  start the worker walks the entries available by configuration and
-  runtime; the first tried entry wins: `restic` (repository assigned and
-  reachable; grayed and pre-armed while no repository is assigned, then
-  automatically active), `tar` (a tar.zst snapshot inside the stack
-  directory, deleted after success or a completed rollback), or `none`
-  (continue without — only checkable behind
-  `STACKBELAY_ALLOW_NO_BACKUP`). A repository unreachable at job start no
-  longer fails the change by itself: the next entry wins, with exactly
-  one warning in the job log; the first tried entry winning stays quiet,
-  and entries unavailable by configuration (grayed) are skipped with an
-  info reason. After a failed change without rollback, a cancellation or
-  a timeout the tar snapshot is retained as the manual recovery point
-  and refuses further changes until it is recovered or removed.
+  stack has a rollback-method list (default `restic,reflink,tar`) — the
+  checked methods in the fixed canonical order `restic → reflink → tar →
+  none`. At job start the worker walks the entries available by
+  configuration and runtime; the first tried entry wins: `restic`
+  (repository assigned and reachable; grayed and pre-armed while no
+  repository is assigned, then automatically active), `reflink` (a
+  copy-on-write FICLONE copy inside the stack directory, issue #78;
+  grayed on filesystems without reflink support), `tar` (a tar.zst
+  snapshot inside the stack directory, deleted after success or a
+  completed rollback), or `none` (continue without — only checkable
+  behind `STACKBELAY_ALLOW_NO_BACKUP`). A repository unreachable at job
+  start no longer fails the change by itself: the next entry wins, with
+  exactly one warning in the job log; the first tried entry winning stays
+  quiet, and entries unavailable by configuration (grayed) are skipped
+  with an info reason. After a failed change without rollback, a
+  cancellation or a timeout the ephemeral snapshot is retained as the
+  manual recovery point and refuses further changes until it is recovered
+  or removed.
+
+- **Reflink rollback copies** (#78): the `reflink` list entry takes a
+  copy-on-write (FICLONE) snapshot inside the stack directory — seconds
+  instead of minutes and almost no extra disk space (shared extents), the
+  cheap full-data rollback point for large stacks. Only on btrfs, XFS and
+  OCFS2: the entry is grayed with the reason on other filesystems (ext4)
+  and re-checked at job start with a probe. A nested mount (filesystem
+  boundary) during the copy fails the entry and the list continues with
+  the next one, loud. In the default list since before the first 0.2
+  release, so it is pre-armed everywhere and activates automatically on
+  supporting filesystems.
 
 - **Workers join the manager's networks** (#72): worker containers
   automatically join all networks of the manager container, so repository

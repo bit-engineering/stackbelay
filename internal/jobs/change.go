@@ -31,7 +31,7 @@ const (
 // ChangeResult reports what an update or compose apply did.
 type ChangeResult struct {
 	PreStopSnapshot string // "" if not taken or failed
-	Snapshot        string // final snapshot: the state before the change (restic id; for the tar method the snapshot file name)
+	Snapshot        string // final snapshot: the state before the change (restic id; for the ephemeral methods the tar file or reflink directory name)
 	RolledBack      bool   // the change failed and the final snapshot was restored
 	// Unchanged: there was nothing to change (update "only if new" found
 	// no new image); the stack was not touched.
@@ -70,6 +70,9 @@ type change struct {
 	// not counted as positions; named in the error when no entry wins.
 	// See Spec.MethodDrops.
 	drops []MethodDrop
+	// rest is the chain remaining after the resolved method (issue #78):
+	// the snapshot-time fallback walks it when the reflink copy fails.
+	rest []string
 	// method is the resolved rollback method, set by runChange after
 	// walking the chain: snapshot.MethodRestic, MethodTar or MethodNone.
 	method    string
@@ -98,26 +101,32 @@ func (c change) none() bool { return c.method == snapshot.MethodNone }
 // inside the stack directory (issue #76).
 func (c change) tar() bool { return c.method == snapshot.MethodTar }
 
+// reflink reports whether the change uses the ephemeral reflink copy
+// inside the stack directory (issue #78).
+func (c change) reflink() bool { return c.method == snapshot.MethodReflink }
+
 // snapshotRef renders the snapshot reference of a result for messages:
-// restic snapshot ids are shortened, the tar method's file name is used
-// as is.
+// restic snapshot ids are shortened, the ephemeral methods' names (the
+// tar file, the reflink directory) are used as is.
 func (c change) snapshotRef(id string) string {
-	if c.tar() {
+	if c.tar() || c.reflink() {
 		return id
 	}
 	return shortID(id)
 }
 
 // resolveMethod walks the rollback-method chain of a change job (issue
-// #76) and returns the first tried entry available at job start.
-// Availability is re-checked here, in the worker, because only the
-// worker can test it: restic needs a reachable repository — "no
-// repository configured" and "unreachable" are the same case: the entry
-// is unavailable and the next one wins. tar always works (a retained
-// snapshot from a previous failed change was already refused by the
-// caller's preflight). none runs without a rollback point: the manager
-// put it in the chain only behind the issue #77 env gate and the guarded
-// settings-UI edit, so reaching it runs.
+// #76) and returns the first tried entry available at job start plus the
+// chain remaining after it (the snapshot-time fallback of issue #78 walks
+// that rest when the reflink copy fails). Availability is re-checked
+// here, in the worker, because only the worker can test it: restic needs
+// a reachable repository and reflink a FICLONE-capable filesystem (the
+// walk-time probe) — "not configured" and "unreachable/unsupported" are
+// the same case: the entry is unavailable and the next one wins. tar
+// always works (a retained snapshot from a previous failed change was
+// already refused by the caller's preflight). none runs without a
+// rollback point: the manager put it in the chain only behind the issue
+// #77 env gate and the guarded settings-UI edit, so reaching it runs.
 //
 // Entries the manager marked unavailable by configuration (drops) are
 // not tried: they are info-logged with their reason, do not count as
@@ -128,7 +137,7 @@ func (c change) snapshotRef(id string) string {
 // entry winning means an earlier tried entry failed at runtime — exactly
 // one warning with the reasons. No entry winning fails the job; the
 // failed-job path logs the error and notifies.
-func (p *Pipeline) resolveMethod(ctx context.Context, log *slog.Logger, stack stacks.Stack, methods []string, drops []MethodDrop) (string, error) {
+func (p *Pipeline) resolveMethod(ctx context.Context, log *slog.Logger, stack stacks.Stack, methods []string, drops []MethodDrop) (method string, rest []string, err error) {
 	var reasons []string
 	for _, d := range drops {
 		log.Info("rollback method unavailable by configuration; skipping",
@@ -136,7 +145,7 @@ func (p *Pipeline) resolveMethod(ctx context.Context, log *slog.Logger, stack st
 		reasons = append(reasons, d.Method+": "+d.Reason)
 	}
 	tried := 0
-	for _, m := range methods {
+	for i, m := range methods {
 		tried++
 		switch m {
 		case snapshot.MethodRestic:
@@ -146,28 +155,45 @@ func (p *Pipeline) resolveMethod(ctx context.Context, log *slog.Logger, stack st
 				reasons = append(reasons, "restic: repository not reachable")
 				continue
 			}
-			return logWonMethod(log, stack, tried, m, reasons), nil
+			logWonMethod(log, stack, tried, m, reasons)
+			return m, methods[i+1:], nil
+		case snapshot.MethodReflink:
+			if p.Reflink == nil {
+				log.Info("rollback method reflink unavailable: no engine; trying the next entry", "stack", stack.Name)
+				reasons = append(reasons, "reflink: no engine")
+				continue
+			}
+			if err := p.Reflink.Probe(stack.Dir); err != nil {
+				log.Info("rollback method reflink unavailable; trying the next entry",
+					"stack", stack.Name, "error", err)
+				reasons = append(reasons, "reflink: "+err.Error())
+				continue
+			}
+			logWonMethod(log, stack, tried, m, reasons)
+			return m, methods[i+1:], nil
 		case snapshot.MethodTar:
-			return logWonMethod(log, stack, tried, m, reasons), nil
+			logWonMethod(log, stack, tried, m, reasons)
+			return m, methods[i+1:], nil
 		case snapshot.MethodNone:
-			return logWonMethod(log, stack, tried, m, reasons), nil
+			logWonMethod(log, stack, tried, m, reasons)
+			return m, methods[i+1:], nil
 		default:
 			log.Info("unknown rollback method in chain, skipping", "method", m, "stack", stack.Name)
 			reasons = append(reasons, m+": unknown method")
 		}
 	}
 	if len(reasons) > 0 {
-		return "", fmt.Errorf("%w: %s", ErrNoAvailableMethod, strings.Join(reasons, "; "))
+		return "", nil, fmt.Errorf("%w: %s", ErrNoAvailableMethod, strings.Join(reasons, "; "))
 	}
-	return "", ErrNoAvailableMethod
+	return "", nil, ErrNoAvailableMethod
 }
 
 // logWonMethod logs the outcome of the chain walk by tried position
-// (issue #76) and returns the winning method: the first tried entry
-// winning is the standing configuration (info); a later tried entry
-// winning means earlier tried entries failed at runtime — one warning
-// with the reasons. continue-without always names the consequence.
-func logWonMethod(log *slog.Logger, stack stacks.Stack, tried int, method string, reasons []string) string {
+// (issue #76): the first tried entry winning is the standing
+// configuration (info); a later tried entry winning means earlier tried
+// entries failed at runtime — one warning with the reasons.
+// continue-without always names the consequence.
+func logWonMethod(log *slog.Logger, stack stacks.Stack, tried int, method string, reasons []string) {
 	if tried == 1 {
 		if method == snapshot.MethodNone {
 			log.Info("continuing without a rollback point (continue-without is the first tried entry)",
@@ -175,7 +201,7 @@ func logWonMethod(log *slog.Logger, stack stacks.Stack, tried int, method string
 		} else {
 			log.Info("rollback method "+method+" (first tried entry)", "stack", stack.Name)
 		}
-		return method
+		return
 	}
 	if method == snapshot.MethodNone {
 		log.Warn("continuing WITHOUT a rollback point: continue-without won after earlier tried entries failed",
@@ -184,7 +210,6 @@ func logWonMethod(log *slog.Logger, stack stacks.Stack, tried int, method string
 		log.Warn("rollback method "+method+" won after earlier tried entries failed",
 			"stack", stack.Name, "tried", tried, "failed", reasons)
 	}
-	return method
 }
 
 // runChange runs c on stack: resolve the method chain -> metadata.txt ->
@@ -206,33 +231,31 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 	log := p.logger().With("stack", stack.Name, "job", c.name)
 
 	// 1. Preflight: recovery points, completeness, method chain, state.
-	// A retained tar snapshot is the recovery point of a previous failed
+	// A retained snapshot is the recovery point of a previous failed
 	// change; any new change would overwrite it. Manual recovery first.
 	// This check comes before requireComplete so its message can name the
 	// recovery point even when a failed rollback left the incomplete-
 	// restore marker behind, and before resolveMethod so a refused job
 	// touches nothing (not even the repository).
-	retained := filepath.Join(snapshot.Dir(stack.Dir), snapshot.TarFile)
-	if _, err := os.Stat(retained); err == nil {
+	if retained := snapshot.Retained(stack.Dir); retained != "" {
 		return res, fmt.Errorf("a retained snapshot from a previous failed change exists at %s; "+
 			"recover the stack from it and remove the snapshot directory (and any %s marker) "+
 			"before changing the stack again", retained, stacks.IncompleteMarker)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return res, fmt.Errorf("checking for a retained snapshot: %w", err)
 	}
 	if err := requireComplete(stack); err != nil {
 		return res, err
 	}
-	method, err := p.resolveMethod(ctx, log, stack, c.methods, c.drops)
+	method, rest, err := p.resolveMethod(ctx, log, stack, c.methods, c.drops)
 	if err != nil {
 		return res, err
 	}
-	c.method = method
-	// Ephemeral snapshot lifecycle (issue #76): the tar snapshot is deleted
-	// after a success or a completed rollback; after a failure without
-	// rollback, a cancellation or a timeout it is retained as the manual
-	// recovery point (and refuses the next change, see the preflight above).
-	if c.tar() {
+	c.method, c.rest = method, rest
+	// Ephemeral snapshot lifecycle (issue #76/#78): the tar or reflink
+	// snapshot is deleted after a success or a completed rollback; after
+	// a failure without rollback, a cancellation or a timeout it is
+	// retained as the manual recovery point (and refuses the next change,
+	// see the preflight above).
+	if c.tar() || c.reflink() {
 		defer func() {
 			if err == nil || res.RolledBack {
 				if cerr := snapshot.Cleanup(stack.Dir); cerr != nil {
@@ -240,9 +263,8 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 				}
 				return
 			}
-			if _, serr := os.Stat(filepath.Join(snapshot.Dir(stack.Dir), snapshot.TarFile)); serr == nil {
-				log.Warn("ephemeral snapshot retained for manual recovery",
-					"file", filepath.Join(snapshot.Dir(stack.Dir), snapshot.TarFile))
+			if retained := snapshot.Retained(stack.Dir); retained != "" {
+				log.Warn("ephemeral snapshot retained for manual recovery", "path", retained)
 			}
 		}()
 	}
@@ -345,6 +367,25 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 		res.Snapshot = snapshot.TarFile
 		log.Info("tar snapshot done", "file", filepath.Join(snapshot.Dir(stack.Dir), snapshot.TarFile))
 	}
+	if c.reflink() {
+		log.Info("taking reflink snapshot")
+		p.phase("reflink snapshot")
+		if err := p.Reflink.Copy(dctx, stack.Dir); err != nil {
+			// Entry failure at snapshot time (a filesystem boundary during
+			// the copy walk, a copy error): the list continues — fall back
+			// through the remaining chain, loud (issue #78, #76 logging
+			// policy). The stack was not changed yet.
+			log.Warn("reflink snapshot failed; trying the next entry", "stack", stack.Name, "error", err)
+			method, snap, ferr := p.snapshotFallback(dctx, log, stack, c.rest, err)
+			if ferr != nil {
+				return res, p.downtimeErr(ctx, dctx, ferr)
+			}
+			c.method, res.Snapshot = method, snap
+		} else {
+			res.Snapshot = snapshot.ReflinkDirName
+			log.Info("reflink snapshot done", "dir", filepath.Join(snapshot.Dir(stack.Dir), snapshot.ReflinkDirName))
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return res, err // cancelled: the old containers start again
 	}
@@ -383,9 +424,12 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 	p.phase("rollback")
 	p.phasePrefix = "rollback: "
 	var rerr error
-	if c.tar() {
-		rerr = p.tarRollback(rctx, log, stack, c.carryOver)
-	} else {
+	switch {
+	case c.tar():
+		rerr = p.ephemeralRollback(rctx, log, stack, c.carryOver, "tar", snapshot.TarRestore)
+	case c.reflink():
+		rerr = p.ephemeralRollback(rctx, log, stack, c.carryOver, "reflink", p.Reflink.Restore)
+	default:
 		_, rerr = p.Restore(rctx, stack, RestoreOptions{
 			SnapshotID: res.Snapshot, skipSafetySnapshot: true, PinImages: true, CarryOver: c.carryOver,
 		})
@@ -401,18 +445,51 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 	return res, fmt.Errorf("%s failed and was rolled back to snapshot %s: %w", c.name, c.snapshotRef(res.Snapshot), failure)
 }
 
-// tarRollback restores the ephemeral tar snapshot over the stack directory
-// and starts the stack with the image versions recorded in the restored
-// metadata.txt — the tar method's equivalent of the restic rollback
-// (Restore with skipSafetySnapshot and PinImages, issue #76). The stack is
-// marked incomplete while the restore runs; a failure of the restore itself
-// leaves the marker, so nothing starts, backs up or changes the partly
-// restored stack. Unlike the restic restore, the stack directory's own
-// metadata (owner, mode, mtime) is not restored: the tar archive does not
-// record the root directory, and nothing in the change flow modifies them.
-func (p *Pipeline) tarRollback(ctx context.Context, log *slog.Logger, stack stacks.Stack, carryOver string) error {
+// snapshotFallback continues the method chain at snapshot time after the
+// reflink copy failed (issue #78): the remaining entries are tried for a
+// rollback point — tar takes a snapshot, continue-without runs loud,
+// anything else is skipped with a reason. It returns the method and
+// snapshot reference that actually ran, so cleanup and rollback follow
+// them. An exhausted chain fails the job (the stack was not changed; the
+// old containers start again).
+func (p *Pipeline) snapshotFallback(dctx context.Context, log *slog.Logger, stack stacks.Stack, rest []string, reflinkErr error) (method, snap string, err error) {
+	reasons := []string{"reflink: " + reflinkErr.Error()}
+	for _, m := range rest {
+		switch m {
+		case snapshot.MethodTar:
+			log.Info("taking tar snapshot (fallback after the reflink failure)")
+			p.phase("tar snapshot")
+			if err := snapshot.Tar(dctx, stack.Dir); err != nil {
+				reasons = append(reasons, "tar: "+err.Error())
+				continue
+			}
+			log.Warn("continuing with the tar snapshot after the reflink failure", "stack", stack.Name)
+			return snapshot.MethodTar, snapshot.TarFile, nil
+		case snapshot.MethodNone:
+			log.Warn("continuing WITHOUT a rollback point: continue-without won after the reflink snapshot failed",
+				"stack", stack.Name, "failed", reasons)
+			return snapshot.MethodNone, "", nil
+		default:
+			reasons = append(reasons, m+": not a snapshot fallback")
+		}
+	}
+	return "", "", fmt.Errorf("reflink snapshot failed and no fallback entry available: %s", strings.Join(reasons, "; "))
+}
+
+// ephemeralRollback restores an ephemeral snapshot (tar or reflink, issue
+// #76/#78) over the stack directory and starts the stack with the image
+// versions recorded in the restored metadata.txt — the ephemeral methods'
+// equivalent of the restic rollback (Restore with skipSafetySnapshot and
+// PinImages). The stack is marked incomplete while the restore runs; a
+// failure of the restore itself leaves the marker, so nothing starts,
+// backs up or changes the partly restored stack. Unlike the restic
+// restore, the stack directory's own metadata (owner, mode, mtime) is not
+// restored: the snapshots do not record the root directory, and nothing
+// in the change flow modifies them. what names the method in log lines.
+func (p *Pipeline) ephemeralRollback(ctx context.Context, log *slog.Logger, stack stacks.Stack, carryOver, what string,
+	restore func(ctx context.Context, stackDir string, exclude []string) error) error {
 	marker := filepath.Join(stack.Dir, stacks.IncompleteMarker)
-	if err := os.WriteFile(marker, []byte("tar rollback started\n"), 0o600); err != nil {
+	if err := os.WriteFile(marker, []byte(what+" rollback started\n"), 0o600); err != nil {
 		return fmt.Errorf("marking the rollback as started: %w", err)
 	}
 	// The marker and the carry-over directory are left alone by the
@@ -421,9 +498,9 @@ func (p *Pipeline) tarRollback(ctx context.Context, log *slog.Logger, stack stac
 	if carryOver != "" {
 		exclude = append(exclude, carryOver)
 	}
-	log.Info("restoring the tar snapshot (entries not in the snapshot are deleted)", "dir", stack.Dir, "kept", exclude)
-	if err := snapshot.TarRestore(ctx, stack.Dir, exclude); err != nil {
-		return fmt.Errorf("restoring the tar snapshot: %w", err)
+	log.Info("restoring the "+what+" snapshot (entries not in the snapshot are deleted)", "dir", stack.Dir, "kept", exclude)
+	if err := restore(ctx, stack.Dir, exclude); err != nil {
+		return fmt.Errorf("restoring the %s snapshot: %w", what, err)
 	}
 	if err := os.Remove(marker); err != nil {
 		return fmt.Errorf("marking the rollback as complete: %w", err)

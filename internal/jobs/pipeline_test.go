@@ -21,11 +21,12 @@ import (
 var fixedNow = time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC)
 
 type env struct {
-	calls  *calls
-	docker *fakeDocker
-	restic *fakeRestic
-	p      *Pipeline
-	stack  stacks.Stack
+	calls   *calls
+	docker  *fakeDocker
+	restic  *fakeRestic
+	reflink *fakeReflink
+	p       *Pipeline
+	stack   stacks.Stack
 }
 
 func newEnv(t *testing.T) *env {
@@ -54,13 +55,15 @@ func newEnv(t *testing.T) *env {
 		images: map[string]docker.ConfiguredImage{"app": {Ref: "nextcloud:29", ID: "sha256:new"}, "db": {Ref: "postgres:16"}},
 	}
 	r := &fakeRestic{calls: c, failOn: map[string]error{}}
+	ref := &fakeReflink{calls: c}
 	return &env{
-		calls:  c,
-		docker: d,
-		restic: r,
-		stack:  stacks.Stack{Name: "web", Dir: dir, ComposeFile: cf},
+		calls:   c,
+		docker:  d,
+		restic:  r,
+		reflink: ref,
+		stack:   stacks.Stack{Name: "web", Dir: dir, ComposeFile: cf},
 		p: &Pipeline{
-			Docker: d, Restic: r, Host: "host-a",
+			Docker: d, Restic: r, Reflink: ref, Host: "host-a",
 			Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 			Now:    func() time.Time { return fixedNow },
 		},

@@ -94,7 +94,7 @@ func (s *Server) loadComposeTab(r *http.Request, st store.Stack) (composeTab, st
 		return page, stacks.Stack{}, err
 	}
 	page.HasRepo = err == nil
-	sel := st.SelectMethods(page.HasRepo, s.AllowNoBackup)
+	sel := st.SelectMethods(page.HasRepo, s.AllowNoBackup, s.reflinkOK(st))
 	page.WithoutRollback = sel.WonWithoutSnapshot
 	page.NeedsRepo = sel.NeedsRepo()
 	if len(sel.Chain) == 0 {

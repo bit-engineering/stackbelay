@@ -498,15 +498,19 @@ func TestRollbackMethodsEditor(t *testing.T) {
 	ctx := context.Background()
 	db, _ := e.st.StackByName(ctx, "db")
 
-	// web (repository, default list 'restic,tar'): both checked and
-	// available; continue-without offered with the check-time confirmation.
+	// web (repository, default list 'restic,reflink,tar'; the test env
+	// reports no reflink support): restic and tar checked and available,
+	// reflink checked but grayed, continue-without offered with the
+	// check-time confirmation.
 	r := e.get("/stacks/web/settings")
 	for _, want := range []string{
 		`action="/stacks/web/rollback-methods"`,
 		`name="method" value="restic" checked`,
+		`name="method" value="reflink" checked`,
 		`name="method" value="tar" checked`,
 		`name="method" value="none"`,
 		`data-confirm-checked="Enable continue-without?`,
+		"grayed: the filesystem does not support reflink copies",
 	} {
 		if !strings.Contains(r.body, want) {
 			t.Errorf("settings of web lack %q", want)

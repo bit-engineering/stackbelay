@@ -110,7 +110,7 @@ func (s *Server) createSchedule(w http.ResponseWriter, r *http.Request) {
 			s.internalError(w, r, "loading repository", err)
 			return
 		}
-		sel := st.SelectMethods(hasRepo, s.AllowNoBackup)
+		sel := st.SelectMethods(hasRepo, s.AllowNoBackup, s.reflinkOK(st))
 		if len(sel.Chain) == 0 {
 			fail(gateMessage(sel))
 			return

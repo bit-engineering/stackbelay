@@ -60,9 +60,10 @@ func TestRollbackMethods(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The default (issue #76): restic and tar — tar works without any
-	// setup, restic is pre-armed until a repository is assigned.
-	if st.RollbackMethods != DefaultRollbackMethods || !reflect.DeepEqual(st.Methods(), []string{"restic", "tar"}) {
+	// The default (issue #76/#78): restic, reflink and tar — tar works
+	// without any setup, reflink and restic are pre-armed until their
+	// precondition holds (a supporting filesystem, an assigned repository).
+	if st.RollbackMethods != DefaultRollbackMethods || !reflect.DeepEqual(st.Methods(), []string{"restic", "reflink", "tar"}) {
 		t.Fatalf("default rollback methods: %+v", st)
 	}
 
@@ -285,29 +286,35 @@ func TestSelectMethods(t *testing.T) {
 		list          string
 		hasRepo       bool
 		allowNoBackup bool
+		reflinkOK     bool
 		wantChain     []string
 		wantWon       bool
 		wantNeedsRepo bool
 		wantDrops     int
 	}{
-		{"restic only, repo", "restic", true, false, []string{"restic"}, false, true, 0},
-		{"restic only, no repo", "restic", false, false, nil, false, false, 1},
-		{"default list, repo", "restic,tar", true, false, []string{"restic", "tar"}, false, false, 0},
-		{"default list, no repo", "restic,tar", false, false, []string{"tar"}, false, false, 1},
-		{"restic+none, repo, gate open", "restic,none", true, true, []string{"restic", "none"}, false, false, 0},
-		{"restic+none, repo, gate closed", "restic,none", true, false, []string{"restic"}, false, true, 1},
-		{"restic+none, no repo, gate open", "restic,none", false, true, []string{"none"}, true, false, 1},
-		{"restic+none, no repo, gate closed", "restic,none", false, false, nil, false, false, 2},
-		{"tar only, no repo", "tar", false, false, []string{"tar"}, false, false, 0},
-		{"tar before none", "tar,none", false, true, []string{"tar", "none"}, false, false, 0},
-		{"stored non-canonically: none,tar", "none,tar", false, true, []string{"tar", "none"}, false, false, 0},
-		{"stored non-canonically: tar,restic", "tar,restic", true, false, []string{"restic", "tar"}, false, false, 0},
-		{"none only, gate open", "none", false, true, []string{"none"}, true, false, 0},
-		{"none only, gate closed", "none", true, false, nil, false, false, 1},
+		{"restic only, repo", "restic", true, false, false, []string{"restic"}, false, true, 0},
+		{"restic only, no repo", "restic", false, false, false, nil, false, false, 1},
+		{"default list, repo, reflink ok", "restic,reflink,tar", true, false, true, []string{"restic", "reflink", "tar"}, false, false, 0},
+		{"default list, repo, no reflink", "restic,reflink,tar", true, false, false, []string{"restic", "tar"}, false, false, 1},
+		{"default list, no repo, reflink ok", "restic,reflink,tar", false, false, true, []string{"reflink", "tar"}, false, false, 1},
+		{"default list, no repo, no reflink", "restic,reflink,tar", false, false, false, []string{"tar"}, false, false, 2},
+		{"restic+none, repo, gate open", "restic,none", true, true, false, []string{"restic", "none"}, false, false, 0},
+		{"restic+none, repo, gate closed", "restic,none", true, false, false, []string{"restic"}, false, true, 1},
+		{"restic+none, no repo, gate open", "restic,none", false, true, false, []string{"none"}, true, false, 1},
+		{"restic+none, no repo, gate closed", "restic,none", false, false, false, nil, false, false, 2},
+		{"reflink+none, reflink ok, gate open", "reflink,none", false, true, true, []string{"reflink", "none"}, false, false, 0},
+		{"reflink+none, no reflink, gate open", "reflink,none", false, true, false, []string{"none"}, true, false, 1},
+		{"tar only, no repo", "tar", false, false, false, []string{"tar"}, false, false, 0},
+		{"tar before none", "tar,none", false, true, false, []string{"tar", "none"}, false, false, 0},
+		{"stored non-canonically: none,tar", "none,tar", false, true, false, []string{"tar", "none"}, false, false, 0},
+		{"stored non-canonically: tar,restic", "tar,restic", true, false, false, []string{"restic", "tar"}, false, false, 0},
+		{"reflink before restic stored non-canonically", "tar,reflink,restic", true, false, true, []string{"restic", "reflink", "tar"}, false, false, 0},
+		{"none only, gate open", "none", false, true, false, []string{"none"}, true, false, 0},
+		{"none only, gate closed", "none", true, false, false, nil, false, false, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := Stack{RollbackMethods: tc.list}
-			sel := st.SelectMethods(tc.hasRepo, tc.allowNoBackup)
+			sel := st.SelectMethods(tc.hasRepo, tc.allowNoBackup, tc.reflinkOK)
 			if !reflect.DeepEqual(sel.Chain, tc.wantChain) {
 				t.Errorf("chain = %v, want %v", sel.Chain, tc.wantChain)
 			}
@@ -324,10 +331,11 @@ func TestSelectMethods(t *testing.T) {
 	}
 }
 
-// Migration 0025 (issue #76/#77) adds the rollback-method list with the
-// default 'restic,tar' — no backfill: schedules that ran without backup
-// under 0.1 get the default list (a tar snapshot, restic once a repository
-// is assigned), and admins re-enable continue-without themselves behind
+// Migration 0025 (issue #76/#77/#78) adds the rollback-method list with
+// the default 'restic,reflink,tar' — no backfill: schedules that ran
+// without backup under 0.1 get the default list (a tar snapshot, reflink
+// on supporting filesystems, restic once a repository is assigned), and
+// admins re-enable continue-without themselves behind
 // STACKBELAY_ALLOW_NO_BACKUP. The schedules.no_backup column is dropped.
 func TestRollbackMethodsMigration(t *testing.T) {
 	ctx := context.Background()
@@ -367,14 +375,14 @@ func TestRollbackMethodsMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	for name, want := range map[string]string{"db": "restic,tar", "web": "restic,tar", "plain": "restic,tar"} {
+	for name, want := range map[string]string{"db": "restic,reflink,tar", "web": "restic,reflink,tar", "plain": "restic,reflink,tar"} {
 		st, err := s.StackByName(ctx, name)
 		if err != nil || st.RollbackMethods != want {
 			t.Errorf("stack %s: rollback_methods = %q, %v; want %q", name, st.RollbackMethods, err, want)
 		}
 	}
 	var n int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('schedules') WHERE name = 'no_backup'`).Scan(&n); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('schedules') WHERE name = 'no_backup'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {

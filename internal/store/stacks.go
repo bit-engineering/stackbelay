@@ -306,7 +306,7 @@ func (s *Store) ForgetStack(ctx context.Context, id int64) error {
 		for _, q := range []string{
 			`DELETE FROM permissions WHERE stack_id = ?`,
 			`DELETE FROM schedules WHERE stack_id = ?`,
-			`UPDATE stacks SET repository_id = NULL, source_host = '', backup_intent = 'required', run_intent = 'always', standby_note = '', rollback_methods = 'restic,tar' WHERE id = ?`,
+			`UPDATE stacks SET repository_id = NULL, source_host = '', backup_intent = 'required', run_intent = 'always', standby_note = '', rollback_methods = 'restic,reflink,tar' WHERE id = ?`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, id); err != nil {
 				return err
@@ -376,15 +376,14 @@ func (s *Store) SetStackIntent(ctx context.Context, id int64, backup BackupInten
 }
 
 // DefaultRollbackMethods is the rollback-method list of a new stack
-// (issue #76): restic and tar. tar works without any setup, so every
-// stack has a rollback point from the start; restic is pre-armed (grayed
-// while no repository is assigned) and activates automatically as soon
-// as one is — availability, not the list, decides what runs. reflink
-// slots between restic and tar when it lands (issue #78). continue-
-// without is only checkable behind STACKBELAY_ALLOW_NO_BACKUP (issue
-// #77). Keep in sync with the DEFAULT of migration 0025 and the
-// ForgetStack reset above.
-const DefaultRollbackMethods = "restic,tar"
+// (issue #76/#78): restic, reflink and tar. tar works without any setup,
+// so every stack has a rollback point from the start; reflink and restic
+// are pre-armed (grayed while unsupported or unassigned) and activate
+// automatically once their precondition holds — availability, not the
+// list, decides what runs. continue-without is only checkable behind
+// STACKBELAY_ALLOW_NO_BACKUP (issue #77). Keep in sync with the DEFAULT
+// of migration 0025 and the ForgetStack reset above.
+const DefaultRollbackMethods = "restic,reflink,tar"
 
 // Methods parses the stack's stored rollback-method list (issue #76).
 func (st Stack) Methods() []string { return ParseRollbackMethods(st.RollbackMethods) }
@@ -402,11 +401,12 @@ func FormatRollbackMethods(methods []string) string { return strings.Join(method
 
 // rollbackMethodOrder is the canonical order of the rollback methods
 // (issue #76): a fallback ladder from the best to the last resort —
-// restic (repository snapshot), tar (ephemeral tar.zst copy inside the
+// restic (repository snapshot), reflink (copy-on-write copy inside the
+// stack directory, issue #78), tar (ephemeral tar.zst copy inside the
 // stack directory), none (continue without a rollback point, DANGEROUS).
 // The list stores only the checked set; the order is fixed and not user
-// data. reflink slots between restic and tar when it lands (issue #78).
-var rollbackMethodOrder = []string{snapshot.MethodRestic, snapshot.MethodTar, snapshot.MethodNone}
+// data.
+var rollbackMethodOrder = []string{snapshot.MethodRestic, snapshot.MethodReflink, snapshot.MethodTar, snapshot.MethodNone}
 
 // CanonicalRollbackMethods returns the given methods in canonical order
 // (issue #76): known methods in rollbackMethodOrder, unknown ones
@@ -475,15 +475,18 @@ func (sel MethodSelection) NeedsRepo() bool {
 }
 
 // SelectMethods evaluates the stack's rollback-method list at
-// configuration level (issues #76/#77), walked in canonical order
+// configuration level (issues #76/#77/#78), walked in canonical order
 // (CanonicalRollbackMethods). hasRepo reports whether the stack has a
 // repository configured; allowNoBackup is the STACKBELAY_ALLOW_NO_BACKUP
-// gate. "No repository configured" and "repository unreachable" are the
-// same case for restic — the latter is only detectable in the worker at
-// job start. Entries unavailable by configuration land in Dropped: the
-// worker skips them (info-logged with their reason, not tried and not
-// counted as positions) and names them when no entry wins.
-func (st Stack) SelectMethods(hasRepo, allowNoBackup bool) MethodSelection {
+// gate; reflinkOK reports whether the stack's filesystem supports
+// reflink copies (snapshot.ReflinkSupportedFS, injected in tests).
+// "No repository configured" and "repository unreachable" are the same
+// case for restic — the latter is only detectable in the worker at job
+// start; reflink availability is re-checked authoritatively there too
+// (the walk-time probe). Entries unavailable by configuration land in
+// Dropped: the worker skips them (info-logged with their reason, not
+// tried and not counted as positions) and names them when no entry wins.
+func (st Stack) SelectMethods(hasRepo, allowNoBackup, reflinkOK bool) MethodSelection {
 	var sel MethodSelection
 	for _, m := range CanonicalRollbackMethods(st.Methods()) {
 		switch m {
@@ -493,6 +496,12 @@ func (st Stack) SelectMethods(hasRepo, allowNoBackup bool) MethodSelection {
 			} else {
 				sel.Dropped = append(sel.Dropped, MethodDrop{Method: m, Reason: "the stack has no repository configured"})
 			}
+		case snapshot.MethodReflink:
+			if reflinkOK {
+				sel.Chain = append(sel.Chain, m)
+			} else {
+				sel.Dropped = append(sel.Dropped, MethodDrop{Method: m, Reason: "the filesystem does not support reflink copies (needs btrfs, XFS or OCFS2)"})
+			}
 		case snapshot.MethodTar:
 			sel.Chain = append(sel.Chain, m)
 		case snapshot.MethodNone:
@@ -501,6 +510,7 @@ func (st Stack) SelectMethods(hasRepo, allowNoBackup bool) MethodSelection {
 				continue
 			}
 			if !slices.Contains(sel.Chain, snapshot.MethodTar) &&
+				!slices.Contains(sel.Chain, snapshot.MethodReflink) &&
 				!slices.Contains(sel.Chain, snapshot.MethodRestic) {
 				sel.WonWithoutSnapshot = true
 			}
@@ -513,9 +523,9 @@ func (st Stack) SelectMethods(hasRepo, allowNoBackup bool) MethodSelection {
 }
 
 // ValidRollbackMethods checks a rollback-method list (issue #76): at least
-// one known method (snapshot.MethodRestic, MethodTar, MethodNone), no
-// duplicates. The stored order is canonical (CanonicalRollbackMethods);
-// the order given here does not matter.
+// one known method (snapshot.MethodRestic, MethodReflink, MethodTar,
+// MethodNone), no duplicates. The stored order is canonical
+// (CanonicalRollbackMethods); the order given here does not matter.
 func ValidRollbackMethods(methods []string) error {
 	if len(methods) == 0 {
 		return errors.New("at least one rollback method is required")
@@ -523,7 +533,7 @@ func ValidRollbackMethods(methods []string) error {
 	seen := make(map[string]bool, len(methods))
 	for _, m := range methods {
 		switch m {
-		case snapshot.MethodRestic, snapshot.MethodTar, snapshot.MethodNone:
+		case snapshot.MethodRestic, snapshot.MethodReflink, snapshot.MethodTar, snapshot.MethodNone:
 		default:
 			return fmt.Errorf("unknown rollback method %q", m)
 		}

@@ -151,6 +151,8 @@ func (e *env) newDispatcher() *Dispatcher {
 		Store: e.st, Docker: e.docker, JobsDir: e.jobsDir, Snapshots: e.refresh, MaxRunning: 2, Now: e.now,
 		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 		AllowNoBackup: true, // issue #77: test instances allow the no-repo flow; the gate test opts out
+		// issue #78: no reflink support unless a test opts in (host-fs independent).
+		ReflinkOK: func(string) bool { return false },
 		Template: Template{Image: "stackbelay:test", StacksRoot: "/home/docker", Socket: "/var/run/docker.sock",
 			Hostname: "host-a", Jobs: docker.Mount{Type: "bind", Source: "/srv/stackbelay/data/jobs"}},
 	}
@@ -584,7 +586,10 @@ func TestUpdateRepositoryHandling(t *testing.T) {
 		t.Fatalf("update without repository and default list: %+v", got)
 	}
 	if spec := readSpec(withDefault.ID); !reflect.DeepEqual(spec.Methods, []string{"tar"}) ||
-		!reflect.DeepEqual(spec.MethodDrops, []jobs.MethodDrop{{Method: "restic", Reason: "the stack has no repository configured"}}) {
+		!reflect.DeepEqual(spec.MethodDrops, []jobs.MethodDrop{
+			{Method: "restic", Reason: "the stack has no repository configured"},
+			{Method: "reflink", Reason: "the filesystem does not support reflink copies (needs btrfs, XFS or OCFS2)"},
+		}) {
 		t.Errorf("default spec of norepo: %+v", spec)
 	}
 	if repoEnvSet(withDefault.ID) {
@@ -716,7 +721,7 @@ func TestRollbackMethodSelection(t *testing.T) {
 		t.Fatalf("norepo default: %+v", e.job(j.ID))
 	}
 	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{snapshot.MethodTar}) ||
-		len(spec.MethodDrops) != 1 || spec.MethodDrops[0].Method != snapshot.MethodRestic {
+		len(spec.MethodDrops) != 2 || spec.MethodDrops[0].Method != snapshot.MethodRestic || spec.MethodDrops[1].Method != snapshot.MethodReflink {
 		t.Errorf("norepo default spec: %+v", spec)
 	}
 	done(j.ID)

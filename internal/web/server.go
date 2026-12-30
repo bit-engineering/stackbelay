@@ -32,7 +32,11 @@ type Server struct {
 	// are dropped from method chains without it and the settings UI hides
 	// the entry (grayed when already checked) (issue #77).
 	AllowNoBackup bool
-	Limiter       *auth.LoginLimiter
+	// ReflinkOK reports whether a stack directory's filesystem supports
+	// reflink copies (issue #78); nil means snapshot.ReflinkSupportedFS.
+	// Injected so tests do not depend on the host filesystem.
+	ReflinkOK func(dir string) bool
+	Limiter   *auth.LoginLimiter
 	// Snapshots refreshes snapshot caches (read-only restic). If nil,
 	// refreshing is reported as unavailable.
 	Snapshots SnapshotRefresher

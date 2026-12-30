@@ -125,6 +125,9 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 	p := &jobs.Pipeline{
 		Docker: dockerCLI,
 		Restic: resticCLI,
+		// The reflink snapshot engine (issue #78): FICLONE copies inside
+		// the stack directory, on supporting filesystems only.
+		Reflink: snapshot.Engine{},
 		// Waits for locks of other processes, e.g. a prune (issue #46).
 		Repo:   restic.Repo{Location: cfg.RepoLocation, Env: cfg.RepoEnv, LockWait: cfg.LockWait},
 		Host:   cfg.Hostname,

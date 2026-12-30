@@ -53,7 +53,7 @@ func TestUpdateSpecRoundTrip(t *testing.T) {
 // entries dropped by configuration.
 func TestUpdateSpecChainRoundTrip(t *testing.T) {
 	for _, want := range []Spec{
-		{ID: testJobID, Type: TypeUpdate, Stack: "web", Methods: []string{snapshot.MethodRestic, snapshot.MethodTar, snapshot.MethodNone}},
+		{ID: testJobID, Type: TypeUpdate, Stack: "web", Methods: []string{snapshot.MethodRestic, snapshot.MethodReflink, snapshot.MethodTar, snapshot.MethodNone}},
 		{ID: testJobID, Type: TypeUpdate, Stack: "web", Methods: []string{snapshot.MethodTar},
 			MethodDrops: []MethodDrop{{Method: snapshot.MethodRestic, Reason: "the stack has no repository configured"}}},
 		{ID: testJobID, Type: TypeComposeApply, Stack: "web", Methods: []string{snapshot.MethodNone}, NoBackup: true,

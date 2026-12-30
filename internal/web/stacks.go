@@ -385,8 +385,8 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, st store
 		Schedules:   scheds,
 		TimeZone:    s.zoneName() + s.now().In(s.loc()).Format(" (MST, -07:00)"),
 	}
-	page.ScheduleWithoutRollback = st.SelectMethods(repo.Exists, s.AllowNoBackup).WonWithoutSnapshot
-	page.RollbackMethods = rollbackMethodRows(st, repo.Exists, s.AllowNoBackup)
+	page.ScheduleWithoutRollback = st.SelectMethods(repo.Exists, s.AllowNoBackup, s.reflinkOK(st)).WonWithoutSnapshot
+	page.RollbackMethods = rollbackMethodRows(st, repo.Exists, s.AllowNoBackup, s.reflinkOK(st))
 	page.NewSchedule = v.NewSchedule
 	page.AllSchedulesEnabled, page.AllSchedulesDisabled = true, true
 	for _, sc := range scheds {
@@ -401,6 +401,21 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, st store
 	page.Forgettable = !st.Present && !s.pathExists(st.Name)
 	s.render(w, r, v.Status, "stack_settings.html",
 		pageData{Title: st.Name + " settings", Info: v.Info, Error: v.Error, Data: page})
+}
+
+// reflinkOK reports whether the stack's filesystem supports reflink
+// copies (issue #78): the injected check, or the magic-number probe.
+// Stacks whose directory cannot be resolved count as unsupported (grayed).
+func (s *Server) reflinkOK(st store.Stack) bool {
+	dir, found := s.stackDir(st)
+	if !found {
+		return false
+	}
+	f := s.ReflinkOK
+	if f == nil {
+		f = snapshot.ReflinkSupportedFS
+	}
+	return f(dir)
 }
 
 // rollbackMethodRow is one row of the rollback-method list editor
@@ -422,8 +437,8 @@ type rollbackMethodRow struct {
 // the dispatcher and the gates use. continue-without is hidden while
 // STACKBELAY_ALLOW_NO_BACKUP is unset and it is not checked; shown grayed
 // with the reason when it is checked.
-func rollbackMethodRows(st store.Stack, hasRepo, allowNoBackup bool) []rollbackMethodRow {
-	sel := st.SelectMethods(hasRepo, allowNoBackup)
+func rollbackMethodRows(st store.Stack, hasRepo, allowNoBackup, reflinkOK bool) []rollbackMethodRow {
+	sel := st.SelectMethods(hasRepo, allowNoBackup, reflinkOK)
 	checked := make(map[string]bool)
 	for _, m := range st.Methods() {
 		checked[m] = true
@@ -433,14 +448,16 @@ func rollbackMethodRows(st store.Stack, hasRepo, allowNoBackup bool) []rollbackM
 		dropReason[d.Method] = d.Reason
 	}
 	names := map[string]string{
-		snapshot.MethodRestic: "Repository snapshot (restic)",
-		snapshot.MethodTar:    "tar snapshot (tar.zst)",
-		snapshot.MethodNone:   "Continue without a rollback point",
+		snapshot.MethodRestic:  "Repository snapshot (restic)",
+		snapshot.MethodReflink: "Reflink copy (copy-on-write)",
+		snapshot.MethodTar:     "tar snapshot (tar.zst)",
+		snapshot.MethodNone:    "Continue without a rollback point",
 	}
 	hints := map[string]string{
-		snapshot.MethodRestic: "A snapshot in the stack's repository. Grayed while no repository is assigned — it activates automatically once one is.",
-		snapshot.MethodTar:    "A tar.zst snapshot inside the stack directory, deleted after a successful change or a completed rollback; retained as the manual recovery point after a failure.",
-		snapshot.MethodNone:   "DANGEROUS: a failed change is not rolled back and leaves the stack as it is. Only check it if you have backups outside StackBelay.",
+		snapshot.MethodRestic:  "A snapshot in the stack's repository. Grayed while no repository is assigned — it activates automatically once one is.",
+		snapshot.MethodReflink: "A copy-on-write copy inside the stack directory (FICLONE): seconds instead of minutes and almost no extra disk space. Needs btrfs, XFS or OCFS2 — grayed on other filesystems. A nested mount (filesystem boundary) fails the entry and the next one wins.",
+		snapshot.MethodTar:     "A tar.zst snapshot inside the stack directory, deleted after a successful change or a completed rollback; retained as the manual recovery point after a failure.",
+		snapshot.MethodNone:    "DANGEROUS: a failed change is not rolled back and leaves the stack as it is. Only check it if you have backups outside StackBelay.",
 	}
 	var rows []rollbackMethodRow
 	for _, m := range store.AllRollbackMethods() {

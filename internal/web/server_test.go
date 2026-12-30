@@ -84,7 +84,10 @@ func newEnvWith(t *testing.T, tls, secureCookies bool, configure func(*Server)) 
 	s := &Server{
 		Store: st, Logger: discard, SessionTTL: time.Hour, SecureCookies: secureCookies,
 		AllowNoBackup: true, // issue #77: test instances allow continue-without; the gate test opts out
-		Limiter:       &auth.LoginLimiter{Now: e.clock}, Now: e.clock, Snapshots: e.snaps,
+		// issue #78: test instances report no reflink support unless a test
+		// opts in, so results do not depend on the host filesystem.
+		ReflinkOK: func(string) bool { return false },
+		Limiter:   &auth.LoginLimiter{Now: e.clock}, Now: e.clock, Snapshots: e.snaps,
 		Jobs: e.queue, JobsDir: t.TempDir(), Location: time.UTC,
 	}
 	e.server = s

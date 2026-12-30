@@ -59,6 +59,10 @@ type Dispatcher struct {
 	// AllowNoBackup is STACKBELAY_ALLOW_NO_BACKUP (issue #77): continue-
 	// without entries are dropped from method chains without it.
 	AllowNoBackup bool
+	// ReflinkOK reports whether a stack directory's filesystem supports
+	// reflink copies (issue #78); nil means snapshot.ReflinkSupportedFS.
+	// Injected so tests do not depend on the host filesystem.
+	ReflinkOK func(dir string) bool
 	// PollInterval is how often running jobs are checked; default 2s.
 	PollInterval time.Duration
 	// Now returns the current time; defaults to time.Now.
@@ -80,6 +84,21 @@ type methodPlan struct {
 	drops []jobs.MethodDrop
 }
 
+// reflinkOK reports whether the stack's filesystem supports reflink
+// copies (issue #78): the injected check, or the magic-number probe.
+// Stacks that cannot be looked up count as unsupported (grayed).
+func (d *Dispatcher) reflinkOK(stackName string) bool {
+	f := d.ReflinkOK
+	if f == nil {
+		f = snapshot.ReflinkSupportedFS
+	}
+	st, err := stacks.Lookup(d.Template.StacksRoot, stackName)
+	if err != nil {
+		return false
+	}
+	return f(st.Dir)
+}
+
 // selectMethods evaluates the stack's rollback-method list for a change
 // job (issue #76): the entries available by configuration, in canonical
 // order — see store.Stack.SelectMethods. The worker walks the chain at
@@ -92,7 +111,7 @@ func (d *Dispatcher) selectMethods(ctx context.Context, j store.Job, hasRepo boo
 	if err != nil {
 		return methodPlan{}, fmt.Errorf("loading stack: %w", err)
 	}
-	sel := st.SelectMethods(hasRepo, d.AllowNoBackup)
+	sel := st.SelectMethods(hasRepo, d.AllowNoBackup, d.reflinkOK(j.StackName))
 	plan := methodPlan{chain: sel.Chain}
 	for _, drop := range sel.Dropped {
 		plan.drops = append(plan.drops, jobs.MethodDrop{Method: drop.Method, Reason: drop.Reason})
@@ -511,10 +530,11 @@ func (d *Dispatcher) start(ctx context.Context, j store.Job) {
 	}
 	// Restoring the manager's own stack (also as a change job's
 	// rollback): keep the job files. Change jobs only need the carry-over
-	// when their chain can take a snapshot (restic or tar) — a rollback
-	// would else overwrite the job files; continue-without never rolls
-	// back.
-	snapshotMethod := slices.Contains(methods, snapshot.MethodRestic) || slices.Contains(methods, snapshot.MethodTar)
+	// when their chain can take a snapshot (restic, reflink or tar) — a
+	// rollback would else overwrite the job files; continue-without never
+	// rolls back.
+	snapshotMethod := slices.Contains(methods, snapshot.MethodRestic) ||
+		slices.Contains(methods, snapshot.MethodReflink) || slices.Contains(methods, snapshot.MethodTar)
 	if (j.Type == jobs.TypeRestore && !j.Options.Import) || (changes && snapshotMethod) {
 		spec.CarryOverJobs = d.Template.JobsDirInStack(j.StackName)
 	}

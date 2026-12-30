@@ -30,8 +30,8 @@ compose file) or *pinned* (started by digest after a pinned restore).
 
 ## Rollback methods
 
-Every stack has a rollback-method list (default `restic,tar`): the
-**checked** methods, in the fixed canonical order `restic → tar → none`
+Every stack has a rollback-method list (default `restic,reflink,tar`): the
+**checked** methods, in the fixed canonical order `restic → reflink → tar → none`
 (the order is not editable — it is a fallback ladder from the best to the
 last resort). At job start the worker walks the entries **available** by
 configuration and runtime; the first **tried** entry wins:
@@ -41,6 +41,14 @@ configuration and runtime; the first **tried** entry wins:
   (pre-armed): it activates automatically as soon as one is. "No
   repository configured" and "repository unreachable" are the same case:
   the entry is skipped and the next one wins.
+- `reflink` — a copy-on-write (FICLONE) copy inside the stack directory
+  (`.stackbelay-snapshot/reflink/`): seconds instead of minutes and almost
+  no extra disk space (shared extents). Only on btrfs, XFS and OCFS2 —
+  grayed elsewhere, and re-checked at job start with a probe. A nested
+  mount (filesystem boundary) during the copy fails the entry and the
+  list continues with the next one, loud. Deleted after a success or a
+  completed rollback; retained as the manual recovery point after a
+  failure, like tar.
 - `tar` — always available: a tar.zst snapshot inside the stack directory
   (`.stackbelay-snapshot/`), deleted after a success or a completed
   rollback. After a failed change without rollback, a cancellation or a
@@ -64,12 +72,13 @@ changes — check a method in the stack's settings. If the new version
 fails and the chain ran `none`, the stack stays as it is: starting the
 old images could be wrong after the new version migrated its data.
 
-Upgrade from 0.1: every stack gets the default list `restic,tar` — a tar
-snapshot from the start, restic automatically once a repository is
-assigned. Schedules that ran without backup under 0.1 get that default
-too (safer, but the tar snapshot costs space and downtime); admins who
-want to continue without a rollback point set
-`STACKBELAY_ALLOW_NO_BACKUP` and check `none` themselves.
+Upgrade from 0.1: every stack gets the default list `restic,reflink,tar` —
+a tar snapshot from the start, reflink automatically on supporting
+filesystems, restic automatically once a repository is assigned. Schedules
+that ran without backup under 0.1 get that default too (safer, but the
+tar snapshot costs space and downtime); admins who want to continue
+without a rollback point set `STACKBELAY_ALLOW_NO_BACKUP` and check `none`
+themselves.
 
 The list is edited on the stack's Settings tab ("Rollback methods"):
 checkboxes in the fixed order, each with its availability (grayed entries

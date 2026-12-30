@@ -262,3 +262,37 @@ func (f *fakeRestic) Node(ctx context.Context, repo restic.Repo, id, path string
 	n.Path = path
 	return n, f.failOn["Node"]
 }
+
+// fakeReflink is a fake snapshot.Reflinker (issue #78): the probe, copy
+// and restore errors are configurable, every call is recorded.
+type fakeReflink struct {
+	calls             *calls
+	probeErr, copyErr error
+	restoreErr        error
+	copied, restored  bool
+	restoreExclude    []string
+}
+
+func (f *fakeReflink) Probe(stackDir string) error {
+	f.calls.add("reflink.Probe")
+	return f.probeErr
+}
+
+func (f *fakeReflink) Copy(ctx context.Context, stackDir string) error {
+	f.calls.add("reflink.Copy")
+	if f.copyErr != nil {
+		return f.copyErr
+	}
+	f.copied = true
+	return nil
+}
+
+func (f *fakeReflink) Restore(ctx context.Context, stackDir string, exclude []string) error {
+	f.calls.add("reflink.Restore")
+	f.restoreExclude = exclude
+	if f.restoreErr != nil {
+		return f.restoreErr
+	}
+	f.restored = true
+	return nil
+}
