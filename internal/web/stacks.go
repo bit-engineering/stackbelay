@@ -162,7 +162,11 @@ type settingsTab struct {
 	AllSchedulesEnabled, AllSchedulesDisabled bool
 	// NewSchedule holds the input of the "add schedule" form after an error.
 	NewSchedule newSchedule
-	TimeZone    string // the manager's time zone, in which schedules run
+	// ScheduleConfirmNoBackup says the "add schedule" form needs the
+	// explicit no-backup confirmation for update schedules: continue-
+	// without wins the method chain (issue #77).
+	ScheduleConfirmNoBackup bool
+	TimeZone                string // the manager's time zone, in which schedules run
 	// SourceHosts are the hosts the stack can list snapshots of (this
 	// host first); SourceHost is the chosen one.
 	SourceHosts          []string
@@ -376,6 +380,7 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, st store
 		Schedules:   scheds,
 		TimeZone:    s.zoneName() + s.now().In(s.loc()).Format(" (MST, -07:00)"),
 	}
+	page.ScheduleConfirmNoBackup = st.SelectMethods(repo.Exists, s.AllowNoBackup).WonWithoutSnapshot
 	page.NewSchedule = v.NewSchedule
 	page.AllSchedulesEnabled, page.AllSchedulesDisabled = true, true
 	for _, sc := range scheds {

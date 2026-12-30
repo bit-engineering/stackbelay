@@ -43,6 +43,7 @@ import (
 	"github.com/bit-engineering/stackbelay/internal/docker"
 	"github.com/bit-engineering/stackbelay/internal/jobs"
 	"github.com/bit-engineering/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/snapshot"
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 )
 
@@ -429,7 +430,9 @@ func executeStack(ctx context.Context, p *jobs.Pipeline, spec jobs.Spec, jobDir 
 		status.Snapshot, status.SafetySnapshot, status.Unpinned = res.Snapshot, res.SafetySnapshot, res.Unpinned
 		return err
 	case jobs.TypeUpdate:
-		res, err := p.Update(ctx, stack, jobs.UpdateOptions{Backup: !spec.NoBackup, CarryOver: spec.CarryOverJobs})
+		res, err := p.Update(ctx, stack, jobs.UpdateOptions{
+			Methods: spec.Methods, NoBackup: spec.NoBackup, Backup: !spec.NoBackup, CarryOver: spec.CarryOverJobs,
+		})
 		recordChange(status, res)
 		return err
 	case jobs.TypeComposeApply:
@@ -451,7 +454,7 @@ func executeStack(ctx context.Context, p *jobs.Pipeline, spec jobs.Spec, jobDir 
 		res, err := p.ComposeApply(ctx, stack, jobs.ComposeApplyOptions{
 			Content: content, BaseSHA256: spec.ComposeBaseSHA256,
 			EnvContent: envContent, EnvBaseSHA256: spec.EnvBaseSHA256,
-			Backup: !spec.NoBackup, CarryOver: spec.CarryOverJobs,
+			Methods: spec.Methods, NoBackup: spec.NoBackup, Backup: !spec.NoBackup, CarryOver: spec.CarryOverJobs,
 			PreviousCopy:    filepath.Join(jobDir, jobs.ComposePreviousFile),
 			EnvPreviousCopy: filepath.Join(jobDir, jobs.EnvPreviousFile),
 		})
@@ -489,14 +492,27 @@ func cleanup(ctx context.Context, p *jobs.Pipeline, cfg config.Worker, spec jobs
 }
 
 // needsRepository reports whether the job needs repository settings. Stop,
-// start and restart never touch the repository; of the other jobs only an
-// update or compose apply explicitly marked "no backup" runs without one.
+// start and restart never touch the repository; backup, restore and import
+// jobs always need it. Of the change jobs (update, compose apply) only a
+// chain of restic entries needs it: tar snapshots inside the stack
+// directory and continue-without run without one (issue #76). Specs
+// written before issue #76 (empty Methods) derive from the no-backup flag.
 func needsRepository(spec jobs.Spec) bool {
 	if spec.Type.Control() || spec.Type.Host() {
 		return false
 	}
-	changes := spec.Type == jobs.TypeUpdate || spec.Type == jobs.TypeComposeApply
-	return !changes || !spec.NoBackup
+	if spec.Type != jobs.TypeUpdate && spec.Type != jobs.TypeComposeApply {
+		return true
+	}
+	if len(spec.Methods) == 0 {
+		return !spec.NoBackup
+	}
+	for _, m := range spec.Methods {
+		if m != snapshot.MethodRestic {
+			return false
+		}
+	}
+	return true
 }
 
 // recordChange stores the result of an update or compose apply in status.

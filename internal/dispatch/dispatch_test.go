@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"github.com/bit-engineering/stackbelay/internal/docker"
 	"github.com/bit-engineering/stackbelay/internal/jobs"
 	"github.com/bit-engineering/stackbelay/internal/secrets"
+	"github.com/bit-engineering/stackbelay/internal/snapshot"
 	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
@@ -556,7 +558,7 @@ func TestUpdateRepositoryHandling(t *testing.T) {
 
 	unconfirmed := e.submit("norepo", jobs.TypeUpdate, store.JobOptions{})
 	e.d.Step(ctx)
-	if got := e.job(unconfirmed.ID); got.State != jobs.StateFailed || !strings.Contains(got.Error, "no repository") {
+	if got := e.job(unconfirmed.ID); got.State != jobs.StateFailed || !strings.Contains(got.Error, "STACKBELAY_ALLOW_NO_BACKUP") {
 		t.Fatalf("update without repository and confirmation: %+v", got)
 	}
 
@@ -624,6 +626,100 @@ func TestUpdateNoBackupGate(t *testing.T) {
 	}
 }
 
+// Issue #76 slice 3a: the dispatcher selects the first available method
+// of the stack's rollback-method list; methods the worker cannot execute
+// yet are skipped loudly.
+func TestRollbackMethodSelection(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	readSpec := func(id string) jobs.Spec {
+		t.Helper()
+		spec, err := jobs.ReadSpec(filepath.Join(e.jobsDir, id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return spec
+	}
+	done := func(id string) {
+		t.Helper()
+		e.workerDone(id, jobs.Status{State: jobs.StateSucceeded})
+		e.d.Step(ctx)
+	}
+
+	// Repository stack, default list [restic, none], env gate open: the
+	// chain keeps both entries; restic wins in the worker.
+	j := e.submit("web", jobs.TypeUpdate, store.JobOptions{})
+	e.d.Step(ctx)
+	if got := e.job(j.ID).State; got != jobs.StateRunning {
+		t.Fatalf("web update: %+v", e.job(j.ID))
+	}
+	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{snapshot.MethodRestic, snapshot.MethodNone}) || spec.NoBackup {
+		t.Errorf("web spec: %+v", spec)
+	}
+	done(j.ID)
+
+	// No-repo stack, confirmed: chain [none] with the confirmation.
+	j = e.submit("norepo", jobs.TypeUpdate, store.JobOptions{NoBackup: true})
+	e.d.Step(ctx)
+	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{snapshot.MethodNone}) || !spec.NoBackup {
+		t.Errorf("norepo confirmed spec: %+v", spec)
+	}
+	done(j.ID)
+
+	// No-repo stack, unconfirmed: continue-without would win the chain
+	// without the confirmation — the job fails at start, loudly.
+	j = e.submit("norepo", jobs.TypeUpdate, store.JobOptions{})
+	e.d.Step(ctx)
+	if got := e.job(j.ID); got.State != jobs.StateFailed || !strings.Contains(got.Error, "STACKBELAY_ALLOW_NO_BACKUP") {
+		t.Fatalf("norepo unconfirmed: %+v", got)
+	}
+
+	// List [tar, restic] on a repo stack: the chain keeps both, tar first.
+	web, err := e.st.StackByName(ctx, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetRollbackMethods(ctx, web.ID, []string{"tar", "restic"}); err != nil {
+		t.Fatal(err)
+	}
+	j = e.submit("web", jobs.TypeUpdate, store.JobOptions{})
+	e.d.Step(ctx)
+	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{snapshot.MethodTar, snapshot.MethodRestic}) {
+		t.Errorf("tar-first spec: %+v", spec)
+	}
+	done(j.ID)
+
+	// List [tar] on the no-repo stack: runs without a repository and
+	// without any confirmation.
+	norepo, err := e.st.StackByName(ctx, "norepo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetRollbackMethods(ctx, norepo.ID, []string{"tar"}); err != nil {
+		t.Fatal(err)
+	}
+	j = e.submit("norepo", jobs.TypeUpdate, store.JobOptions{})
+	e.d.Step(ctx)
+	if got := e.job(j.ID).State; got != jobs.StateRunning {
+		t.Fatalf("norepo tar update: %+v", e.job(j.ID))
+	}
+	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{snapshot.MethodTar}) || spec.NoBackup {
+		t.Errorf("norepo tar spec: %+v", spec)
+	}
+	done(j.ID)
+
+	// Env gate closed, list [none]: fails with the gate message.
+	e.d.AllowNoBackup = false
+	if err := e.st.SetRollbackMethods(ctx, norepo.ID, []string{"none"}); err != nil {
+		t.Fatal(err)
+	}
+	j = e.submit("norepo", jobs.TypeUpdate, store.JobOptions{NoBackup: true})
+	e.d.Step(ctx)
+	if got := e.job(j.ID); got.State != jobs.StateFailed || !strings.Contains(got.Error, "STACKBELAY_ALLOW_NO_BACKUP") {
+		t.Fatalf("gated none: %+v", got)
+	}
+}
+
 // A compose-apply job gets its new files in the job directory and the
 // checksums in the spec.
 func TestComposeApplyHandoff(t *testing.T) {
@@ -666,7 +762,7 @@ func TestComposeApplyHandoff(t *testing.T) {
 	// Without repository only with confirmation (like an update).
 	n := e.submit("norepo", jobs.TypeComposeApply, store.JobOptions{ComposeSHA256: sum, ComposeBaseSHA256: base})
 	e.d.Step(ctx)
-	if got := e.job(n.ID); got.State != jobs.StateFailed || !strings.Contains(got.Error, "no repository") {
+	if got := e.job(n.ID); got.State != jobs.StateFailed || !strings.Contains(got.Error, "STACKBELAY_ALLOW_NO_BACKUP") {
 		t.Fatalf("unconfirmed without repository: %+v", got)
 	}
 }

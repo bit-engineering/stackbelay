@@ -18,6 +18,7 @@ import (
 	"github.com/bit-engineering/stackbelay/internal/docker"
 	"github.com/bit-engineering/stackbelay/internal/jobs"
 	"github.com/bit-engineering/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/snapshot"
 )
 
 const testJobID = "01JCZ8G3T4S5V6W7X8Y9Z0ABCD"
@@ -236,6 +237,14 @@ func TestNeedsRepository(t *testing.T) {
 		{jobs.Spec{Type: jobs.TypeStop}, false},
 		{jobs.Spec{Type: jobs.TypeStart}, false},
 		{jobs.Spec{Type: jobs.TypeRestart}, false},
+		// Issue #76: the method chain decides — only an all-restic chain
+		// needs repository settings.
+		{jobs.Spec{Type: jobs.TypeUpdate, Methods: []string{snapshot.MethodRestic}}, true},
+		{jobs.Spec{Type: jobs.TypeUpdate, Methods: []string{snapshot.MethodRestic, snapshot.MethodRestic}}, true},
+		{jobs.Spec{Type: jobs.TypeUpdate, Methods: []string{snapshot.MethodTar}}, false},
+		{jobs.Spec{Type: jobs.TypeUpdate, Methods: []string{snapshot.MethodNone}}, false},
+		{jobs.Spec{Type: jobs.TypeUpdate, Methods: []string{snapshot.MethodRestic, snapshot.MethodTar}}, false},
+		{jobs.Spec{Type: jobs.TypeComposeApply, Methods: []string{snapshot.MethodTar, snapshot.MethodNone}}, false},
 	} {
 		if got := needsRepository(tt.spec); got != tt.want {
 			t.Errorf("%+v: %v, want %v", tt.spec, got, tt.want)

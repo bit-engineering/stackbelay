@@ -7,17 +7,44 @@ import (
 	"slices"
 
 	"github.com/bit-engineering/stackbelay/internal/docker"
+	"github.com/bit-engineering/stackbelay/internal/snapshot"
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 )
 
 // UpdateOptions control an update job.
 type UpdateOptions struct {
-	// Backup takes the snapshots and enables the automatic rollback. It is
-	// false only when the stack has no repository (see change.backup).
+	// Methods is the ordered rollback-method chain (issue #76): the
+	// manager's configuration-level selection from the stack's list,
+	// walked by the worker at job start (see Pipeline.resolveMethod).
+	// Empty derives a single-entry chain from Backup — compatibility for
+	// callers that only know the backup flag (the manual worker commands).
+	Methods []string
+	// NoBackup is the explicit confirmation that the job may run without
+	// a rollback point when continue-without wins the chain (issue #77):
+	// set only behind STACKBELAY_ALLOW_NO_BACKUP and the per-job
+	// confirmation. Reached after an earlier entry failed at runtime,
+	// continue-without runs without it — loudly.
+	NoBackup bool
+	// Backup derives the chain when Methods is empty: true means restic,
+	// false means none — and the manual command is itself the explicit
+	// confirmation.
 	Backup bool
 	// CarryOver is passed to the rollback restore (see
 	// RestoreOptions.CarryOver).
 	CarryOver string
+}
+
+// methods returns the rollback-method chain and the no-backup
+// confirmation, deriving a single-entry chain from Backup when Methods is
+// empty (issue #76).
+func (o UpdateOptions) methods() ([]string, bool) {
+	if len(o.Methods) > 0 {
+		return o.Methods, o.NoBackup
+	}
+	if o.Backup {
+		return []string{snapshot.MethodRestic}, false
+	}
+	return []string{snapshot.MethodNone}, true
 }
 
 // Update runs the update pipeline for a running stack (see "Update
@@ -28,8 +55,9 @@ type UpdateOptions struct {
 // ends after the pull, without snapshots and without stopping anything.
 func (p *Pipeline) Update(ctx context.Context, stack stacks.Stack, opts UpdateOptions) (ChangeResult, error) {
 	log := p.logger().With("stack", stack.Name, "job", "update")
+	methods, noBackup := opts.methods()
 	return p.runChange(ctx, stack, change{
-		name: "update", backup: opts.Backup, carryOver: opts.CarryOver, requireRunning: true,
+		name: "update", methods: methods, noBackup: noBackup, carryOver: opts.CarryOver, requireRunning: true,
 		prepare: func(ctx context.Context, services []docker.ServiceState, running []string) error {
 			log.Info("pulling images", "services", running)
 			p.phase("pulling images")

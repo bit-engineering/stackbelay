@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/bit-engineering/stackbelay/internal/docker"
+	"github.com/bit-engineering/stackbelay/internal/snapshot"
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 )
 
@@ -33,8 +34,10 @@ type ComposeApplyOptions struct {
 	// not exist then: the job creates it and fails if it exists by now.
 	EnvContent    []byte
 	EnvBaseSHA256 string
-	// Backup and CarryOver: see UpdateOptions.
+	// Backup, NoBackup, Methods and CarryOver: see UpdateOptions.
 	Backup    bool
+	NoBackup  bool
+	Methods   []string
 	CarryOver string
 	// PreviousCopy, if set, is where the current compose file is saved
 	// before it is replaced (the job directory), for a manual revert.
@@ -43,6 +46,19 @@ type ComposeApplyOptions struct {
 	// it is replaced (the job directory), for a manual revert; only when
 	// the .env existed.
 	EnvPreviousCopy string
+}
+
+// methods returns the rollback-method chain and the no-backup
+// confirmation, deriving a single-entry chain from Backup when Methods is
+// empty (issue #76); see UpdateOptions.methods.
+func (o ComposeApplyOptions) methods() ([]string, bool) {
+	if len(o.Methods) > 0 {
+		return o.Methods, o.NoBackup
+	}
+	if o.Backup {
+		return []string{snapshot.MethodRestic}, false
+	}
+	return []string{snapshot.MethodNone}, true
 }
 
 // SHA256Hex returns the SHA-256 of b as lowercase hex.
@@ -77,8 +93,9 @@ func (p *Pipeline) ComposeApply(ctx context.Context, stack stacks.Stack, opts Co
 	// to restore them when a write fails.
 	var curCompose, curEnv []byte
 	var envExisted bool
+	methods, noBackup := opts.methods()
 	return p.runChange(ctx, stack, change{
-		name: "compose-apply", backup: opts.Backup, carryOver: opts.CarryOver,
+		name: "compose-apply", methods: methods, noBackup: noBackup, carryOver: opts.CarryOver,
 		prepare: func(context.Context, []docker.ServiceState, []string) error {
 			if opts.Content != nil {
 				current, err := os.ReadFile(stack.ComposeFile)

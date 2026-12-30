@@ -17,6 +17,7 @@ import (
 	"github.com/bit-engineering/stackbelay/internal/dispatch"
 	"github.com/bit-engineering/stackbelay/internal/jobs"
 	"github.com/bit-engineering/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/snapshot"
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 	"github.com/bit-engineering/stackbelay/internal/store"
 )
@@ -39,6 +40,19 @@ func (s *Server) jobsUnavailable() string {
 		return s.JobsDisabledReason
 	}
 	return "Backups and restores are not available."
+}
+
+// gateMessage is the message shown when a stack's rollback-method chain
+// (issue #76) has no entry available by configuration: the issue #77 gate
+// message when continue-without was dropped by the env gate, otherwise the
+// exhausted-chain message.
+func gateMessage(sel store.MethodSelection) string {
+	for _, drop := range sel.Dropped {
+		if drop.Method == snapshot.MethodNone {
+			return store.ErrNoRollbackMethod.Error()
+		}
+	}
+	return store.ErrNoAvailableMethod.Error()
 }
 
 // startBackup queues a manual backup of a stack.

@@ -16,6 +16,7 @@ import (
 	"github.com/bit-engineering/stackbelay/internal/docker"
 	"github.com/bit-engineering/stackbelay/internal/jobs"
 	"github.com/bit-engineering/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/snapshot"
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 	"github.com/bit-engineering/stackbelay/internal/store"
 )
@@ -68,6 +69,45 @@ type Dispatcher struct {
 	// AutoResetEvent in C#: many signals collapse into one wake-up.
 	wake     chan struct{}
 	wakeOnce sync.Once // creates wake exactly once, even from several goroutines (like Lazy<T>)
+}
+
+// selectMethods builds the rollback-method chain for a change job from
+// the stack's list (issue #76): the entries available by configuration, in
+// list order — see store.Stack.SelectMethods. The worker walks the chain
+// at job start and re-checks availability itself (repository reachability
+// for restic); "no repository configured" drops restic here, "unreachable"
+// drops it there — the same case. An empty chain fails the job at start.
+// It also returns the no-backup confirmation, which travels only when the
+// chain contains continue-without (issue #77).
+func (d *Dispatcher) selectMethods(ctx context.Context, j store.Job, hasRepo bool) (methods []string, noBackup bool, err error) {
+	st, err := d.Store.StackByID(ctx, j.StackID)
+	if err != nil {
+		return nil, false, fmt.Errorf("loading stack: %w", err)
+	}
+	sel := st.SelectMethods(hasRepo, d.AllowNoBackup)
+	for _, drop := range sel.Dropped {
+		d.Logger.Warn("rollback method unavailable by configuration: "+drop.Reason,
+			"method", drop.Method, "stack", j.StackName, "job", j.ID)
+	}
+	if len(sel.Chain) == 0 {
+		for _, drop := range sel.Dropped {
+			if drop.Method == snapshot.MethodNone {
+				return nil, false, store.ErrNoRollbackMethod
+			}
+		}
+		return nil, false, store.ErrNoAvailableMethod
+	}
+	if sel.WonWithoutSnapshot && !j.Options.NoBackup {
+		// Continue-without would win the chain without the explicit
+		// confirmation: fail at job start, loudly (issue #77). The worker
+		// re-checks this for hand-written specs.
+		return nil, false, store.ErrNoRollbackMethod
+	}
+	// The per-job no-backup confirmation travels only when continue-
+	// without wins the chain (issue #77); reached after an earlier entry
+	// failed at runtime, it runs without the confirmation — loudly.
+	noBackup = j.Options.NoBackup && sel.WonWithoutSnapshot
+	return sel.Chain, noBackup, nil
 }
 
 func (d *Dispatcher) now() time.Time {
@@ -391,29 +431,36 @@ func (d *Dispatcher) start(ctx context.Context, j store.Job) {
 		return
 	}
 	// Every job needs the repository, except stop/start/restart (they get
-	// no credentials at all) and an update or compose apply the user
-	// confirmed to run without backup. Such a job on a stack that has a
-	// repository always backs up, even if it had none when it was queued.
+	// no credentials at all) and change jobs whose method chain (issue #76)
+	// can run without one. The chain is selected below from the stack's
+	// rollback-method list; the worker re-checks availability at job start.
 	changes := j.Type == jobs.TypeUpdate || j.Type == jobs.TypeComposeApply
 	var resticRepo restic.Repo
 	noBackup := false
+	hasRepo := false
 	if !j.Type.Control() && !j.Type.Host() {
 		repo, err := d.Store.RepositoryForStack(ctx, j.StackID)
 		switch {
 		case err == nil:
 			resticRepo = repo.Restic()
-		case errors.Is(err, store.ErrNotFound) && changes && j.Options.NoBackup:
-			if !d.AllowNoBackup {
-				fail("starting job", store.ErrNoRollbackMethod)
-				return
-			}
-			noBackup = true
-			log.Warn("changing the stack without backup: it has no repository (confirmed when the job was queued)")
-		case errors.Is(err, store.ErrNotFound):
+			hasRepo = true
+		case errors.Is(err, store.ErrNotFound) && !changes:
 			fail("starting job", errors.New("the stack has no repository"))
 			return
+		case errors.Is(err, store.ErrNotFound):
+			// Change job without repository: the method list decides
+			// (issue #76).
 		default:
 			fail("loading repository", err)
+			return
+		}
+	}
+	var methods []string
+	if changes {
+		var err error
+		methods, noBackup, err = d.selectMethods(ctx, j, hasRepo)
+		if err != nil {
+			fail("starting job", err)
 			return
 		}
 	}
@@ -427,7 +474,7 @@ func (d *Dispatcher) start(ctx context.Context, j store.Job) {
 		SnapshotID: j.Options.SnapshotID,
 		NoStart:    j.Options.NoStart, PinImages: j.Options.PinImages, TagFallback: j.Options.TagFallback,
 		Import: j.Options.Import, LimitDownloadKiB: j.Options.LimitDownloadKiB,
-		Trigger: j.Trigger, Requester: j.Requester, NoBackup: noBackup,
+		Trigger: j.Trigger, Requester: j.Requester, NoBackup: noBackup, Methods: methods,
 	}
 	if j.Type == jobs.TypeComposeApply {
 		spec.ComposeSHA256, spec.ComposeBaseSHA256 = j.Options.ComposeSHA256, j.Options.ComposeBaseSHA256

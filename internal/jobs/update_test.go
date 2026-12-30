@@ -8,7 +8,32 @@ import (
 	"testing"
 
 	"github.com/bit-engineering/stackbelay/internal/docker"
+	"github.com/bit-engineering/stackbelay/internal/snapshot"
 )
+
+func TestUpdateOptionsMethods(t *testing.T) {
+	// Issue #76: Methods wins; empty Methods derives a single-entry chain
+	// from Backup (the manual worker command is itself the confirmation).
+	for _, tc := range []struct {
+		opts      UpdateOptions
+		wantChain []string
+		wantConf  bool
+	}{
+		{UpdateOptions{}, []string{snapshot.MethodNone}, true},
+		{UpdateOptions{Backup: true}, []string{snapshot.MethodRestic}, false},
+		{UpdateOptions{Backup: false}, []string{snapshot.MethodNone}, true},
+		{UpdateOptions{Methods: []string{snapshot.MethodTar}}, []string{snapshot.MethodTar}, false},
+		{UpdateOptions{Backup: true, Methods: []string{snapshot.MethodTar}}, []string{snapshot.MethodTar}, false},
+		{UpdateOptions{Methods: []string{snapshot.MethodRestic, snapshot.MethodNone}, NoBackup: true},
+			[]string{snapshot.MethodRestic, snapshot.MethodNone}, true},
+		{UpdateOptions{Methods: []string{snapshot.MethodNone}}, []string{snapshot.MethodNone}, false},
+	} {
+		chain, conf := tc.opts.methods()
+		if !reflect.DeepEqual(chain, tc.wantChain) || conf != tc.wantConf {
+			t.Errorf("UpdateOptions%+v.methods() = %v, %t; want %v, %t", tc.opts, chain, conf, tc.wantChain, tc.wantConf)
+		}
+	}
+}
 
 func TestUpdate(t *testing.T) {
 	const (

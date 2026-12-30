@@ -151,8 +151,24 @@ func Tar(ctx context.Context, stackDir string) error {
 // directory matches the snapshot again: every entry is rewritten with its
 // recorded mode, and entries not in the snapshot are removed — the same
 // in-place semantics as the restic rollback. The snapshot directory
-// itself is never touched.
-func TarRestore(ctx context.Context, stackDir string) error {
+// itself is never touched. exclude lists clean relative paths inside
+// stackDir that are left completely alone (neither restored over nor
+// removed): the incomplete-restore marker and the carry-over directory of
+// a rollback, mirroring the restic restore's exclude list.
+func TarRestore(ctx context.Context, stackDir string, exclude []string) error {
+	for _, rel := range exclude {
+		if rel == "" || rel == "." || !filepath.IsLocal(rel) || filepath.Clean(rel) != rel {
+			return fmt.Errorf("invalid exclude path %q", rel)
+		}
+	}
+	excluded := func(rel string) bool {
+		for _, e := range exclude {
+			if rel == e || strings.HasPrefix(rel, e+string(os.PathSeparator)) {
+				return true
+			}
+		}
+		return false
+	}
 	f, err := os.Open(filepath.Join(Dir(stackDir), TarFile))
 	if err != nil {
 		return fmt.Errorf("opening the snapshot: %w", err)
@@ -181,6 +197,9 @@ func TarRestore(ctx context.Context, stackDir string) error {
 		if name == "" || filepath.IsAbs(name) || name == ".." ||
 			strings.HasPrefix(name, ".."+string(os.PathSeparator)) {
 			return fmt.Errorf("unsafe path in snapshot: %q", hdr.Name)
+		}
+		if excluded(name) {
+			continue // tr.Next discards the entry's data
 		}
 		seen[name] = true
 		for parent := filepath.Dir(name); parent != "."; parent = filepath.Dir(parent) {
@@ -245,6 +264,12 @@ func TarRestore(ctx context.Context, stackDir string) error {
 		rel, err := filepath.Rel(stackDir, path)
 		if err != nil || rel == "." {
 			return err
+		}
+		if excluded(rel) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		if seen[rel] {
 			return nil

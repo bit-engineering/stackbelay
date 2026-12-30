@@ -100,7 +100,7 @@ func TestTarRoundTrip(t *testing.T) {
 	writeFile(t, filepath.Join(stack, "compose.yml"), "services: {changed: true}\n", 0o644)
 	writeFile(t, filepath.Join(stack, "data", "db.txt"), "row2\n", 0o644)
 	writeFile(t, filepath.Join(stack, "new.txt"), "new\n", 0o644)
-	if err := TarRestore(ctx, stack); err != nil {
+	if err := TarRestore(ctx, stack, nil); err != nil {
 		t.Fatalf("TarRestore: %v", err)
 	}
 	got, err := os.ReadFile(filepath.Join(stack, "compose.yml"))
@@ -135,8 +135,47 @@ func TestTarRoundTrip(t *testing.T) {
 }
 
 func TestTarRestoreWithoutSnapshot(t *testing.T) {
-	if err := TarRestore(context.Background(), t.TempDir()); err == nil {
+	if err := TarRestore(context.Background(), t.TempDir(), nil); err == nil {
 		t.Fatal("expected an error without a snapshot")
+	}
+}
+
+func TestTarRestoreExclude(t *testing.T) {
+	ctx := context.Background()
+	stack := t.TempDir()
+	writeFile(t, filepath.Join(stack, "data.txt"), "original\n", 0o644)
+	writeFile(t, filepath.Join(stack, "job", "current.txt"), "before\n", 0o644)
+	if err := Tar(ctx, stack); err != nil {
+		t.Fatalf("Tar: %v", err)
+	}
+	// After the snapshot: the excluded directory changes (its current
+	// content must survive the restore), a file is rewritten and an
+	// extra file appears.
+	writeFile(t, filepath.Join(stack, "job", "current.txt"), "during the change\n", 0o644)
+	writeFile(t, filepath.Join(stack, "job", "new.txt"), "new job file\n", 0o644)
+	writeFile(t, filepath.Join(stack, "data.txt"), "changed\n", 0o644)
+	writeFile(t, filepath.Join(stack, "extra.txt"), "extra\n", 0o644)
+	if err := TarRestore(ctx, stack, []string{"job"}); err != nil {
+		t.Fatalf("TarRestore: %v", err)
+	}
+	for rel, want := range map[string]string{
+		"job/current.txt": "during the change\n", // excluded: current content survives
+		"job/new.txt":     "new job file\n",      // excluded: not removed as an extra
+		"data.txt":        "original\n",          // restored
+	} {
+		got, err := os.ReadFile(filepath.Join(stack, rel))
+		if err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v; want %q", rel, got, err, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(stack, "extra.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("extra.txt should have been removed by the restore: %v", err)
+	}
+	// Invalid exclude paths are rejected before anything is restored.
+	for _, bad := range []string{"", ".", "../out", "a/../b", "/abs"} {
+		if err := TarRestore(ctx, stack, []string{bad}); err == nil {
+			t.Errorf("invalid exclude path %q accepted", bad)
+		}
 	}
 }
 

@@ -506,11 +506,21 @@ the start.
 ## Update pipeline
 
 Job type `update` (`Pipeline.Update`, update right), same queue, lock and
-log as every job:
+log as every job. The rollback method comes from the stack's ordered
+method list (issue #76): the dispatcher builds the chain of entries
+available by configuration, the worker walks it at job start and the
+first available entry wins (`Pipeline.resolveMethod`):
 
-1. With a repository: check it (an unreachable repository fails the job
-   before anything changes; a stack with a repository is never updated
-   without backup, issue #43). The stack must have running services. Write
+1. Preflight: a retained tar snapshot from a previous failed change
+   refuses the job (manual recovery first); an incomplete restore
+   (`stacks.IncompleteMarker`) refuses it too. Then the chain walk:
+   `restic` needs a reachable repository ("no repository configured" and
+   "unreachable" are the same case — the entry is skipped, loudly, and
+   the next one wins); `tar` always works; `none` runs without a
+   rollback point — as the chain's winner only with the explicit
+   no-backup confirmation (issue #77), reached after an earlier entry
+   failed it continues loudly. An exhausted chain fails the job before
+   anything changes. The stack must have running services. Write
    `metadata.txt` (the versions **before** the update).
 2. `docker compose pull --ignore-buildable --quiet -- <running services>`
    while the stack runs; failure ends the job with nothing changed. Then per
@@ -519,9 +529,11 @@ log as every job:
    container run another reference (e.g. pinned by digest)? If no service
    changes, the job succeeds here with `result.unchanged` (no snapshots,
    nothing stopped).
-3. With a repository: pre-stop snapshot. Then the downtime slot.
+3. With `restic`: pre-stop snapshot. Then the downtime slot.
 4. `compose stop`.
-5. With a repository: final snapshot. Failure in 4–5 (or cancel before 6):
+5. Rollback point: with `restic`, the final snapshot; with `tar`, a
+   tar.zst snapshot inside the stack directory (`.stackbelay-snapshot/`,
+   excluded from restic backups). Failure in 4–5 (or cancel before 6):
    `compose start` of the old containers, job fails.
 6. `compose up --detach --force-recreate -- <running services>`, then wait
    until every service runs and is healthy (5 min; exited or unhealthy
@@ -529,17 +541,22 @@ log as every job:
    another image id; their previous image ids go into
    `result.replaced_images` (kept by the host cleanup for a while).
 7. Failure in 6:
-   - with repository: **automatic rollback** = restore of the final
-     snapshot, without safety snapshot, with pinned images (also after a
-     cancel during 6; own 2 h limit). `result.rolled_back`.
-   - without repository: **no rollback**, not even starting the old images
+   - with `restic` or `tar`: **automatic rollback** = restore of the
+     rollback point, without safety snapshot, with pinned images (also
+     after a cancel during 6; own 2 h limit). `result.rolled_back`.
+     The tar snapshot is deleted after the rollback; `restic` snapshots
+     stay in the repository.
+   - with `none`: **no rollback**, not even starting the old images
      (a new version may have migrated data). The stack stays as it is.
 
-Without a repository an update needs the explicit confirmation "no backup
-and no rollback" (`JobOptions.NoBackup`; checkbox plus dialog, for
-schedules when the schedule is created). If the stack has a repository when
-the job starts, it is backed up anyway; without repository and without
-confirmation the job fails. Locally built images are not rebuilt.
+The tar snapshot is deleted after a success or a completed rollback and
+retained after a failed change without rollback, a cancellation or a
+timeout (manual recovery point; it refuses the next change until
+recovered or removed). Without a rollback point an update needs the
+explicit confirmation "no backup and no rollback"
+(`JobOptions.NoBackup`; checkbox plus dialog, for schedules when the
+schedule is created) and `STACKBELAY_ALLOW_NO_BACKUP`. Locally built
+images are not rebuilt.
 
 ### Update check
 

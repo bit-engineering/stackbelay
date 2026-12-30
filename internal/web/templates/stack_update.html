@@ -21,14 +21,17 @@
       {{if eq (len .) 1}}it{{else}}them{{end}} with the tag: an update, so it
       also pulls newer images of the tags and recreates their services{{if $.Data.HasRepo}}, with backup and
       automatic rollback{{end}}.</p>
-    {{- if $.Data.HasRepo}}
+    {{- if not $.Data.NoBackupMessage}}
     <form method="post" action="/stacks/{{$.Data.Stack.Name}}/update">
       <input type="hidden" name="csrf_token" value="{{$.Data.CSRF}}">
+      {{- if $.Data.ConfirmNoBackup}}
+      <label class="check"><input type="checkbox" name="confirm_no_backup" required>
+        I understand: no backup and no rollback.</label>
+      {{- end}}
       <button type="submit"{{if $.Data.Unavailable}} disabled{{end}}>Unpin now</button>
     </form>
     {{- else}}
-    {{- if $.Data.NoBackupMessage}}<p class="warning">{{$.Data.NoBackupMessage}}</p>
-    {{- else}}<p class="hint">The stack has no repository: use the update form below (no backup, no rollback).</p>{{end}}
+    <p class="warning">{{$.Data.NoBackupMessage}}</p>
     {{- end}}
   </div>
   {{- end}}
@@ -68,14 +71,15 @@
   </div>
 
   <form method="post" action="/stacks/{{.Stack.Name}}/update" class="card wide"
-        {{- if not .HasRepo}} data-confirm="Update {{.Stack.Name}} without backup? It has no repository: a failed update is not rolled back and leaves the stack as it is."{{end}}>
+        {{- if .ConfirmNoBackup}} data-confirm="Update {{.Stack.Name}} without backup and without rollback? A failed update is not rolled back and leaves the stack as it is."{{end}}>
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
     {{- with .Problem}}<p class="error" role="alert">{{.}}</p>{{end}}
     {{- if .HasRepo}}
     <p class="hint">The stack is backed up first: a snapshot while it runs, then a final one with it stopped (only the
       changes in between, so the downtime is short). A rollback restores the final snapshot taken just before the update in place: only the files that
       changed since then are rewritten.</p>
-    {{- else}}
+    {{- end}}
+    {{- if .ConfirmNoBackup}}
     <label class="check"><input type="checkbox" name="confirm_no_backup" required>
       I understand: no backup and no rollback.</label>
     {{- end}}

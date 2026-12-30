@@ -5,11 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/bit-engineering/stackbelay/internal/docker"
 	"github.com/bit-engineering/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/snapshot"
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 )
 
@@ -27,7 +31,7 @@ const (
 // ChangeResult reports what an update or compose apply did.
 type ChangeResult struct {
 	PreStopSnapshot string // "" if not taken or failed
-	Snapshot        string // final snapshot: the state before the change
+	Snapshot        string // final snapshot: the state before the change (restic id; for the tar method the snapshot file name)
 	RolledBack      bool   // the change failed and the final snapshot was restored
 	// Unchanged: there was nothing to change (update "only if new" found
 	// no new image); the stack was not touched.
@@ -46,16 +50,30 @@ type ChangeResult struct {
 // change: the job ends successfully before any snapshot or stop.
 var errUnchanged = errors.New("nothing to change")
 
+// ErrNoRollbackMethod gates change jobs that would run without a rollback
+// point (issue #77): they fail unless STACKBELAY_ALLOW_NO_BACKUP is set
+// and — when continue-without wins the method chain — the explicit
+// no-backup confirmation was given.
+var ErrNoRollbackMethod = errors.New("no rollback method available: configure one in the stack's rollback method list, or set STACKBELAY_ALLOW_NO_BACKUP to allow changes without backup and rollback")
+
+// ErrNoAvailableMethod is returned when a change job's rollback-method
+// chain (issue #76) has no entry available at job start.
+var ErrNoAvailableMethod = errors.New("no available rollback method: every entry of the stack's rollback method list failed at job start; see the job log")
+
 // change describes a job that changes a stack the same way: back up, change,
 // start, verify, and roll back to the backup if it does not come up.
 type change struct {
 	name string // job name for the log: "update", "compose-apply"
-	// backup takes the pre-stop and final snapshots and enables the
-	// rollback. False only for a stack without repository: then nothing is
-	// backed up and a failed change is NOT rolled back (not even the old
-	// version is started; it could damage data a new version already
-	// migrated).
-	backup    bool
+	// methods is the rollback-method chain (issue #76): the manager's
+	// configuration-level selection from the stack's list, walked by
+	// runChange at job start (see Pipeline.resolveMethod).
+	methods []string
+	// noBackup is the explicit confirmation that the job may run without
+	// a rollback point when continue-without wins the chain (issue #77).
+	noBackup bool
+	// method is the resolved rollback method, set by runChange after
+	// walking the chain: snapshot.MethodRestic, MethodTar or MethodNone.
+	method    string
 	carryOver string // see RestoreOptions.CarryOver (for the rollback)
 	// requireRunning refuses a stack without running services.
 	requireRunning bool
@@ -71,30 +89,136 @@ type change struct {
 	apply func(ctx context.Context, before []docker.ServiceState, running []string) (start, verify []string, changed bool, err error)
 }
 
-// runChange runs c on stack: metadata.txt -> prepare -> pre-stop snapshot
-// -> stop -> final snapshot -> apply -> up -> wait until running/healthy.
-// Snapshots are only taken with c.backup. A stack whose services are all
-// stopped (allowed without c.requireRunning) is not stopped and not
-// started; its single snapshot is the final one.
+// restic reports whether the change uses the repository snapshots.
+func (c change) restic() bool { return c.method == snapshot.MethodRestic }
+
+// none reports whether the change runs without any snapshot or rollback.
+func (c change) none() bool { return c.method == snapshot.MethodNone }
+
+// tar reports whether the change uses the ephemeral tar.zst snapshot
+// inside the stack directory (issue #76).
+func (c change) tar() bool { return c.method == snapshot.MethodTar }
+
+// snapshotRef renders the snapshot reference of a result for messages:
+// restic snapshot ids are shortened, the tar method's file name is used
+// as is.
+func (c change) snapshotRef(id string) string {
+	if c.tar() {
+		return id
+	}
+	return shortID(id)
+}
+
+// resolveMethod walks the rollback-method chain of a change job (issue
+// #76) and returns the first entry available at job start. Availability is
+// re-checked here, in the worker, because only the worker can test it:
+// restic needs a reachable repository — "no repository configured" and
+// "unreachable" are the same case: the entry is unavailable and the next
+// one wins. tar always works (a retained snapshot from a previous failed
+// change was already refused by the caller's preflight). none runs without
+// a snapshot: reached after an earlier entry failed at runtime it
+// continues loudly (the manager put it in the chain behind the issue #77
+// gate); reached as the chain's winner it needs the explicit no-backup
+// confirmation, without which the job fails loudly — changing a stack
+// without any rollback point must never happen silently.
+func (p *Pipeline) resolveMethod(ctx context.Context, log *slog.Logger, stack stacks.Stack, methods []string, noBackup bool) (string, error) {
+	failed := false
+	var reasons []string
+	for _, m := range methods {
+		switch m {
+		case snapshot.MethodRestic:
+			if err := p.Restic.CheckRepo(ctx, p.Repo); err != nil {
+				log.Warn("rollback method restic unavailable: repository not reachable; trying the next entry",
+					"stack", stack.Name, "error", err)
+				reasons = append(reasons, "restic: repository not reachable")
+				failed = true
+				continue
+			}
+			return snapshot.MethodRestic, nil
+		case snapshot.MethodTar:
+			return snapshot.MethodTar, nil
+		case snapshot.MethodNone:
+			if !failed && !noBackup {
+				// Continue-without as the chain's winner without the
+				// explicit confirmation must never run silently.
+				return "", fmt.Errorf("%w: the method chain reached continue-without without the explicit no-backup confirmation", ErrNoRollbackMethod)
+			}
+			if failed {
+				log.Warn("an earlier rollback method failed at job start; continuing WITHOUT a rollback point",
+					"stack", stack.Name)
+			} else {
+				log.Warn("continuing WITHOUT a rollback point (continue-without, confirmed)", "stack", stack.Name)
+			}
+			return snapshot.MethodNone, nil
+		default:
+			log.Warn("unknown rollback method in chain, skipping", "method", m, "stack", stack.Name)
+			reasons = append(reasons, m+": unknown method")
+		}
+	}
+	if len(reasons) > 0 {
+		return "", fmt.Errorf("%w: %s", ErrNoAvailableMethod, strings.Join(reasons, "; "))
+	}
+	return "", ErrNoAvailableMethod
+}
+
+// runChange runs c on stack: resolve the method chain -> metadata.txt ->
+// prepare -> pre-stop snapshot -> stop -> final snapshot -> apply -> up ->
+// wait until running/healthy. Snapshots are only taken with the restic or
+// tar method: restic takes a pre-stop and a final snapshot in the
+// repository, tar takes one tar.zst snapshot inside the stack directory
+// after the stop (issue #76). A stack whose services are all stopped
+// (allowed without c.requireRunning) is not stopped and not started; its
+// single snapshot is the final one.
 //
 // Before apply has changed the stack, any failure starts the old containers
 // again. If the changed stack does not come up, the final snapshot is
 // restored with the image versions recorded before the change (rollback);
-// without backup it is left as it is.
+// without backup it is left as it is. The tar snapshot is deleted after a
+// success or a completed rollback and retained otherwise (see the
+// preflight).
 func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) (res ChangeResult, err error) {
 	log := p.logger().With("stack", stack.Name, "job", c.name)
 
-	// 1. Preflight and state.
+	// 1. Preflight: recovery points, completeness, method chain, state.
+	// A retained tar snapshot is the recovery point of a previous failed
+	// change; any new change would overwrite it. Manual recovery first.
+	// This check comes before requireComplete so its message can name the
+	// recovery point even when a failed rollback left the incomplete-
+	// restore marker behind, and before resolveMethod so a refused job
+	// touches nothing (not even the repository).
+	retained := filepath.Join(snapshot.Dir(stack.Dir), snapshot.TarFile)
+	if _, err := os.Stat(retained); err == nil {
+		return res, fmt.Errorf("a retained snapshot from a previous failed change exists at %s; "+
+			"recover the stack from it and remove the snapshot directory (and any %s marker) "+
+			"before changing the stack again", retained, stacks.IncompleteMarker)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return res, fmt.Errorf("checking for a retained snapshot: %w", err)
+	}
 	if err := requireComplete(stack); err != nil {
 		return res, err
 	}
-	if c.backup {
-		log.Info("checking repository")
-		if err := p.Restic.CheckRepo(ctx, p.Repo); err != nil {
-			return res, fmt.Errorf("repository not reachable: %w", err)
-		}
-	} else {
-		log.Warn("the stack has no repository: changing it WITHOUT backup; a failure cannot be rolled back")
+	method, err := p.resolveMethod(ctx, log, stack, c.methods, c.noBackup)
+	if err != nil {
+		return res, err
+	}
+	c.method = method
+	// Ephemeral snapshot lifecycle (issue #76): the tar snapshot is deleted
+	// after a success or a completed rollback; after a failure without
+	// rollback, a cancellation or a timeout it is retained as the manual
+	// recovery point (and refuses the next change, see the preflight above).
+	if c.tar() {
+		defer func() {
+			if err == nil || res.RolledBack {
+				if cerr := snapshot.Cleanup(stack.Dir); cerr != nil {
+					log.Warn("removing the ephemeral snapshot failed", "error", cerr)
+				}
+				return
+			}
+			if _, serr := os.Stat(filepath.Join(snapshot.Dir(stack.Dir), snapshot.TarFile)); serr == nil {
+				log.Warn("ephemeral snapshot retained for manual recovery",
+					"file", filepath.Join(snapshot.Dir(stack.Dir), snapshot.TarFile))
+			}
+		}()
 	}
 	services, err := p.services(ctx, log, stack.Dir)
 	if err != nil {
@@ -131,7 +255,7 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 	}
 
 	// 3. Pre-stop snapshot (parent of the final one). Failure is not fatal.
-	if c.backup && len(running) > 0 {
+	if c.restic() && len(running) > 0 {
 		if res.PreStopSnapshot, err = p.preStopSnapshot(ctx, log, stack); err != nil {
 			return res, err
 		}
@@ -174,7 +298,7 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 	}
 
 	// 5. Final snapshot: the state the rollback returns to.
-	if c.backup {
+	if c.restic() {
 		log.Info("taking final snapshot", "parent", res.PreStopSnapshot)
 		p.phase("final snapshot")
 		id, err := p.Restic.Backup(dctx, p.Repo, stack.Dir, restic.BackupOptions{
@@ -185,6 +309,15 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 			return res, p.downtimeErr(ctx, dctx, fmt.Errorf("final snapshot (the stack was not changed): %w", err))
 		}
 		log.Info("final snapshot done", "snapshot", id)
+	}
+	if c.tar() {
+		log.Info("taking tar snapshot")
+		p.phase("tar snapshot")
+		if err := snapshot.Tar(dctx, stack.Dir); err != nil {
+			return res, p.downtimeErr(ctx, dctx, fmt.Errorf("tar snapshot (the stack was not changed): %w", err))
+		}
+		res.Snapshot = snapshot.TarFile
+		log.Info("tar snapshot done", "file", filepath.Join(snapshot.Dir(stack.Dir), snapshot.TarFile))
 	}
 	if err := ctx.Err(); err != nil {
 		return res, err // cancelled: the old containers start again
@@ -210,7 +343,7 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 	log.Error(c.name+" failed", "error", failure)
 
 	// 7. Rollback.
-	if !c.backup {
+	if c.none() {
 		log.Error("NOT ROLLED BACK: the stack has no repository, so there is no backup to return to. " +
 			"The stack is left as it is; check it manually.")
 		return res, fmt.Errorf("%s failed and was not rolled back (no repository): %w", c.name, failure)
@@ -221,18 +354,61 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 	// The restore's phases show as "rollback: ...".
 	p.phase("rollback")
 	p.phasePrefix = "rollback: "
-	_, rerr := p.Restore(rctx, stack, RestoreOptions{
-		SnapshotID: res.Snapshot, skipSafetySnapshot: true, PinImages: true, CarryOver: c.carryOver,
-	})
+	var rerr error
+	if c.tar() {
+		rerr = p.tarRollback(rctx, log, stack, c.carryOver)
+	} else {
+		_, rerr = p.Restore(rctx, stack, RestoreOptions{
+			SnapshotID: res.Snapshot, skipSafetySnapshot: true, PinImages: true, CarryOver: c.carryOver,
+		})
+	}
 	p.phasePrefix = ""
 	if rerr != nil {
 		log.Error("ROLLBACK FAILED; manual intervention required", "snapshot", res.Snapshot, "error", rerr)
 		return res, errors.Join(fmt.Errorf("%s failed: %w", c.name, failure),
-			fmt.Errorf("rollback to snapshot %s failed: %w", shortID(res.Snapshot), rerr))
+			fmt.Errorf("rollback to snapshot %s failed: %w", c.snapshotRef(res.Snapshot), rerr))
 	}
 	res.RolledBack = true
 	log.Info("rolled back to the state before the "+c.name, "snapshot", res.Snapshot)
-	return res, fmt.Errorf("%s failed and was rolled back to snapshot %s: %w", c.name, shortID(res.Snapshot), failure)
+	return res, fmt.Errorf("%s failed and was rolled back to snapshot %s: %w", c.name, c.snapshotRef(res.Snapshot), failure)
+}
+
+// tarRollback restores the ephemeral tar snapshot over the stack directory
+// and starts the stack with the image versions recorded in the restored
+// metadata.txt — the tar method's equivalent of the restic rollback
+// (Restore with skipSafetySnapshot and PinImages, issue #76). The stack is
+// marked incomplete while the restore runs; a failure of the restore itself
+// leaves the marker, so nothing starts, backs up or changes the partly
+// restored stack. Unlike the restic restore, the stack directory's own
+// metadata (owner, mode, mtime) is not restored: the tar archive does not
+// record the root directory, and nothing in the change flow modifies them.
+func (p *Pipeline) tarRollback(ctx context.Context, log *slog.Logger, stack stacks.Stack, carryOver string) error {
+	marker := filepath.Join(stack.Dir, stacks.IncompleteMarker)
+	if err := os.WriteFile(marker, []byte("tar rollback started\n"), 0o600); err != nil {
+		return fmt.Errorf("marking the rollback as started: %w", err)
+	}
+	// The marker and the carry-over directory are left alone by the
+	// restore, like the restic rollback leaves them.
+	exclude := []string{stacks.IncompleteMarker}
+	if carryOver != "" {
+		exclude = append(exclude, carryOver)
+	}
+	log.Info("restoring the tar snapshot (entries not in the snapshot are deleted)", "dir", stack.Dir, "kept", exclude)
+	if err := snapshot.TarRestore(ctx, stack.Dir, exclude); err != nil {
+		return fmt.Errorf("restoring the tar snapshot: %w", err)
+	}
+	if err := os.Remove(marker); err != nil {
+		return fmt.Errorf("marking the rollback as complete: %w", err)
+	}
+	files, _, cleanup, err := p.preparePinning(ctx, log, stack.Name, stack.Dir, stack.Dir, false)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if err := p.startRestored(ctx, log, stack, files, false); err != nil {
+		return fmt.Errorf("starting the restored stack: %w", err)
+	}
+	return nil
 }
 
 // upAndVerify recreates the services in start with "compose up" and waits

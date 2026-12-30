@@ -273,3 +273,51 @@ func TestSetStackIntent(t *testing.T) {
 		t.Errorf("unknown stack: %v", err)
 	}
 }
+
+func TestSelectMethods(t *testing.T) {
+	// Issue #76/#77: the configuration-level evaluation of the method
+	// list — the chain the dispatcher hands to the worker and the web
+	// gates derive from.
+	for _, tc := range []struct {
+		name          string
+		list          string
+		hasRepo       bool
+		allowNoBackup bool
+		wantChain     []string
+		wantReaches   bool
+		wantWon       bool
+		wantNeedsRepo bool
+		wantDrops     int
+	}{
+		{"default, repo, gate open", "restic,none", true, true, []string{"restic", "none"}, true, false, false, 0},
+		{"default, repo, gate closed", "restic,none", true, false, []string{"restic"}, false, false, true, 1},
+		{"default, no repo, gate open", "restic,none", false, true, []string{"none"}, true, true, false, 1},
+		{"default, no repo, gate closed", "restic,none", false, false, nil, false, false, false, 2},
+		{"tar only, no repo", "tar", false, false, []string{"tar"}, false, false, false, 0},
+		{"tar before none", "tar,none", false, true, []string{"tar", "none"}, false, false, false, 0},
+		{"none before tar", "none,tar", false, true, []string{"none", "tar"}, true, true, false, 0},
+		{"restic after tar, repo", "tar,restic", true, false, []string{"tar", "restic"}, false, false, false, 0},
+		{"none only, gate open", "none", false, true, []string{"none"}, true, true, false, 0},
+		{"none only, gate closed", "none", true, false, nil, false, false, false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := Stack{RollbackMethods: tc.list}
+			sel := st.SelectMethods(tc.hasRepo, tc.allowNoBackup)
+			if !reflect.DeepEqual(sel.Chain, tc.wantChain) {
+				t.Errorf("chain = %v, want %v", sel.Chain, tc.wantChain)
+			}
+			if sel.ReachesNone != tc.wantReaches {
+				t.Errorf("ReachesNone = %t, want %t", sel.ReachesNone, tc.wantReaches)
+			}
+			if sel.WonWithoutSnapshot != tc.wantWon {
+				t.Errorf("WonWithoutSnapshot = %t, want %t", sel.WonWithoutSnapshot, tc.wantWon)
+			}
+			if sel.NeedsRepo() != tc.wantNeedsRepo {
+				t.Errorf("NeedsRepo = %t, want %t", sel.NeedsRepo(), tc.wantNeedsRepo)
+			}
+			if len(sel.Dropped) != tc.wantDrops {
+				t.Errorf("dropped = %v, want %d entries", sel.Dropped, tc.wantDrops)
+			}
+		})
+	}
+}

@@ -19,30 +19,49 @@ compose file) or *pinned* (started by digest after a pinned restore).
 1. Pull the images of the running services while the stack keeps running.
    If no image changed, the job ends here: nothing is stopped or backed
    up.
-2. Back up as usual: snapshot while running, stop, final snapshot.
+2. Take the rollback point of the stack's rollback-method chain (see
+   below): with `restic`, a snapshot while running, then stop and the
+   final snapshot; with `tar`, stop and a tar.zst snapshot inside the
+   stack directory.
 3. `docker compose up --force-recreate` with the new images, then wait
    until every service runs and is healthy (5 minutes).
 4. If they do not come up: **automatic rollback**, a restore of the
-   final snapshot from step 2 with the previous image versions pinned.
+   rollback point from step 2 with the previous image versions pinned.
 
-A stack with a repository is **only updated with a backup**: if the
-repository is unreachable, the update fails before anything changes.
+## Rollback methods
 
-A stack without a repository can still be updated after the explicit
-confirmation "no backup and no rollback" — but only with
-`STACKBELAY_ALLOW_NO_BACKUP` set (issue #77); without it the update fails
-before anything changes. If the new version fails, the
-stack stays as it is: starting the old images could be wrong after the
-new version migrated its data.
+Every stack has an ordered rollback-method list (default `restic,none`).
+At job start the worker walks the chain and the first **available** entry
+wins — availability is re-checked at job start, not only when the list
+was edited:
+
+- `restic` — available when the stack's repository is reachable. "No
+  repository configured" and "repository unreachable" are the same case:
+  the entry is skipped and the next one wins, loudly logged in the job.
+- `tar` — always available: a tar.zst snapshot inside the stack directory
+  (`.stackbelay-snapshot/`), deleted after a success or a completed
+  rollback. After a failed change without rollback, a cancellation or a
+  timeout it is **retained as the manual recovery point** — and refuses
+  further changes until it is recovered or removed.
+- `none` — continue without a rollback point. Only behind
+  `STACKBELAY_ALLOW_NO_BACKUP` (issue #77); when it wins the chain, the
+  explicit confirmation "no backup and no rollback" is required per job
+  (or when a schedule is created). Reached after an earlier entry failed
+  at runtime, it continues without that confirmation — loudly logged.
+
+A change job whose chain has no available entry fails before anything
+changes. If the new version fails and the chain ran `none`, the stack
+stays as it is: starting the old images could be wrong after the new
+version migrated its data.
 
 Locally built images are not rebuilt.
 
 ## Schedules
 
 Update schedules are set on the stack's Settings tab, next to the backup
-schedules. Without a repository, the confirmation "no backup and no
-rollback" is given when the schedule is created (and requires
-`STACKBELAY_ALLOW_NO_BACKUP`, issue #77).
+schedules. When continue-without wins the stack's method chain, the
+confirmation "no backup and no rollback" is given when the schedule is
+created (and requires `STACKBELAY_ALLOW_NO_BACKUP`, issue #77).
 
 ## Private registries
 

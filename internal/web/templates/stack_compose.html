@@ -48,7 +48,7 @@
       {{- end}}
     </div>
     {{- end}}
-    {{- if not .HasRepo}}
+    {{- if .ConfirmNoBackup}}
     <label class="check"><input type="checkbox" name="confirm_no_backup" required>
       I understand: no backup and no rollback.</label>
     {{- end}}

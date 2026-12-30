@@ -9,12 +9,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/bit-engineering/stackbelay/internal/docker"
 	"github.com/bit-engineering/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/snapshot"
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 )
 
@@ -140,11 +142,20 @@ type Spec struct {
 	// the stack directory (e.g. "data/jobs"). See RestoreOptions.CarryOver.
 	CarryOverJobs string `json:"carry_over_jobs,omitempty"`
 
-	// Update options. NoBackup is set when the stack has no repository:
-	// no snapshots and no rollback (see UpdateOptions.Backup). It is an
-	// explicit choice of the manager, so missing repository settings in
-	// the worker can never silently turn off the backup of an update.
+	// Update options. NoBackup is the explicit confirmation that the job
+	// may run without a rollback point when continue-without wins the
+	// method chain (issue #77): the manager sets it only behind
+	// STACKBELAY_ALLOW_NO_BACKUP and the per-job confirmation, so missing
+	// repository settings in the worker can never silently turn off the
+	// backup of an update.
 	NoBackup bool `json:"no_backup,omitempty"`
+	// Methods is the ordered rollback-method chain (issue #76): the
+	// manager's configuration-level selection from the stack's list
+	// (snapshot.MethodRestic, MethodTar, MethodNone). The worker walks it
+	// at job start and re-checks availability itself (repository
+	// reachability for restic). Empty means a single restic entry, or none
+	// when NoBackup is set (specs written before issue #76).
+	Methods []string `json:"methods,omitempty"`
 	// ObsoleteOnlyIfNew is ignored: every update skips when there is no
 	// new image (issue #41). It is still accepted so that job directories
 	// written by older versions can be read (strict decoding) when the
@@ -193,6 +204,14 @@ func (s Spec) Validate() error {
 	if s.LimitDownloadKiB < 0 || s.LimitDownloadKiB > restic.MaxLimitKiB {
 		return fmt.Errorf("invalid download limit %d KiB/s", s.LimitDownloadKiB)
 	}
+	for _, m := range s.Methods {
+		if m != snapshot.MethodRestic && m != snapshot.MethodTar && m != snapshot.MethodNone {
+			return fmt.Errorf("invalid rollback method %q", truncate(m))
+		}
+	}
+	if len(s.Methods) > 0 && s.Type != TypeUpdate && s.Type != TypeComposeApply {
+		return fmt.Errorf("rollback methods set on a job of type %s", s.Type)
+	}
 	if s.Import && s.CarryOverJobs != "" {
 		return errors.New("an import restores into a new directory: no carry-over option")
 	}
@@ -234,6 +253,11 @@ func (s Spec) Validate() error {
 		}
 		if s.CarryOverJobs != "" && !ValidCarryOver(s.CarryOverJobs) {
 			return fmt.Errorf("invalid carry-over directory %q", truncate(s.CarryOverJobs))
+		}
+		// The no-backup confirmation only makes sense when the chain can
+		// reach continue-without (issue #77).
+		if s.NoBackup && len(s.Methods) > 0 && !slices.Contains(s.Methods, snapshot.MethodNone) {
+			return errors.New("no-backup confirmation without continue-without in the method chain")
 		}
 		if s.Type == TypeComposeApply {
 			if err := validateComposeApplyFiles(s); err != nil {

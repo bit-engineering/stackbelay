@@ -111,16 +111,16 @@ func (s *Server) createSchedule(w http.ResponseWriter, r *http.Request) {
 			s.internalError(w, r, "loading repository", err)
 			return
 		}
-		if !hasRepo {
-			if !s.AllowNoBackup {
-				fail(store.ErrNoRollbackMethod.Error())
-				return
-			}
-			// Like a manual update: without repository only after the
-			// explicit confirmation, and then without snapshots and
-			// rollback.
+		sel := st.SelectMethods(hasRepo, s.AllowNoBackup)
+		if len(sel.Chain) == 0 {
+			fail(gateMessage(sel))
+			return
+		}
+		// Like a manual update: when continue-without wins the method
+		// chain, only after the explicit confirmation (issue #77).
+		if sel.WonWithoutSnapshot {
 			if !in.ConfirmNoBackup {
-				fail("This stack has no repository: confirm that its scheduled updates run without backup and without rollback.")
+				fail("This stack runs updates without backup and without rollback: confirm that its scheduled updates run without backup and without rollback.")
 				return
 			}
 			sc.NoBackup = true

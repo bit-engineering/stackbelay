@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -219,6 +220,21 @@ func (s *Store) StackByName(ctx context.Context, name string) (Stack, error) {
 	return st, nil
 }
 
+// StackByID returns the stack with the given id.
+func (s *Store) StackByID(ctx context.Context, id int64) (Stack, error) {
+	var st Stack
+	err := s.db.QueryRowContext(ctx,
+		`SELECT `+stackColumns+` FROM stacks s WHERE s.id = ?`, id,
+	).Scan(stackFields(&st)...)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Stack{}, fmt.Errorf("stack %d: %w", id, ErrNotFound)
+	}
+	if err != nil {
+		return Stack{}, fmt.Errorf("loading stack %d: %w", id, err)
+	}
+	return st, nil
+}
+
 // CreateImportedStack creates the record of a stack imported from a
 // repository (restore from another host): not present until its first
 // restore (it has no schedules until an admin adds some), listing the
@@ -377,6 +393,85 @@ func ParseRollbackMethods(csv string) []string {
 
 // FormatRollbackMethods joins a rollback-method list for storage.
 func FormatRollbackMethods(methods []string) string { return strings.Join(methods, ",") }
+
+// MethodDrop is a rollback-method list entry that is not available by
+// configuration (issue #76), with the reason.
+type MethodDrop struct {
+	Method string
+	Reason string
+}
+
+// MethodSelection is the configuration-level evaluation of a stack's
+// rollback-method list (issue #76): what the dispatcher puts into the job
+// spec and what the web gates derive from. The worker re-checks
+// availability at job start (repository reachability) — see
+// jobs.Pipeline.resolveMethod.
+type MethodSelection struct {
+	// Chain is the ordered list of entries available by configuration.
+	Chain []string
+	// ReachesNone reports whether the chain can reach continue-without at
+	// runtime: none is in the chain and no tar entry precedes it (tar
+	// always wins when reached; restic entries can fail at runtime).
+	ReachesNone bool
+	// WonWithoutSnapshot reports whether continue-without wins the chain
+	// even when every runtime check succeeds (no restic and no tar entry
+	// before it): such jobs need the explicit no-backup confirmation
+	// (issue #77).
+	WonWithoutSnapshot bool
+	// Dropped lists the entries not available by configuration.
+	Dropped []MethodDrop
+}
+
+// NeedsRepo reports whether the chain needs repository settings: every
+// entry is restic (tar and continue-without run without one, issue #76).
+func (sel MethodSelection) NeedsRepo() bool {
+	if len(sel.Chain) == 0 {
+		return false
+	}
+	for _, m := range sel.Chain {
+		if m != snapshot.MethodRestic {
+			return false
+		}
+	}
+	return true
+}
+
+// SelectMethods evaluates the stack's rollback-method list at
+// configuration level (issues #76/#77). hasRepo reports whether the stack
+// has a repository configured; allowNoBackup is the
+// STACKBELAY_ALLOW_NO_BACKUP gate. "No repository configured" and
+// "repository unreachable" are the same case for restic — the latter is
+// only detectable in the worker at job start.
+func (st Stack) SelectMethods(hasRepo, allowNoBackup bool) MethodSelection {
+	var sel MethodSelection
+	for _, m := range st.Methods() {
+		switch m {
+		case snapshot.MethodRestic:
+			if hasRepo {
+				sel.Chain = append(sel.Chain, m)
+			} else {
+				sel.Dropped = append(sel.Dropped, MethodDrop{Method: m, Reason: "the stack has no repository configured"})
+			}
+		case snapshot.MethodTar:
+			sel.Chain = append(sel.Chain, m)
+		case snapshot.MethodNone:
+			if !allowNoBackup {
+				sel.Dropped = append(sel.Dropped, MethodDrop{Method: m, Reason: "STACKBELAY_ALLOW_NO_BACKUP is not set"})
+				continue
+			}
+			if !slices.Contains(sel.Chain, snapshot.MethodTar) {
+				sel.ReachesNone = true
+				if !slices.Contains(sel.Chain, snapshot.MethodRestic) {
+					sel.WonWithoutSnapshot = true
+				}
+			}
+			sel.Chain = append(sel.Chain, m)
+		default:
+			sel.Dropped = append(sel.Dropped, MethodDrop{Method: m, Reason: "unknown rollback method"})
+		}
+	}
+	return sel
+}
 
 // ValidRollbackMethods checks a rollback-method list (issue #76): at least
 // one known method (snapshot.MethodRestic, MethodTar, MethodNone), no
