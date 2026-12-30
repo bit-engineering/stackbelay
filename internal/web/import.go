@@ -406,17 +406,13 @@ func (s *Server) confirmImport(w http.ResponseWriter, r *http.Request) {
 	if source == s.Hostname {
 		source = "" // this host
 	}
-	st, err := s.Store.CreateImportedStack(ctx, c.Name, source)
+	st, err := s.Store.ImportStack(ctx, c.Name, source, repoID)
 	if errors.Is(err, store.ErrConflict) {
 		s.renderImport(w, r, http.StatusConflict, importPage{}, c.Name+" exists already.")
 		return
 	}
 	if err != nil {
-		s.internalError(w, r, "creating stack", err)
-		return
-	}
-	if err := s.Store.SetStackRepository(ctx, st.ID, repoID); err != nil {
-		s.internalError(w, r, "setting repository", err)
+		s.internalError(w, r, "importing stack", err)
 		return
 	}
 	s.audit(r, store.AuditEntry{UserID: a.User.ID, Action: "stack.import", StackID: st.ID,

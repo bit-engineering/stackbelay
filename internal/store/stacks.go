@@ -245,31 +245,61 @@ func (s *Store) StackByID(ctx context.Context, id int64) (Stack, error) {
 // otherwise it returns ErrConflict.
 func (s *Store) CreateImportedStack(ctx context.Context, name, sourceHost string) (Stack, error) {
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx,
-			`INSERT INTO stacks (name, present, seen_present, source_host) VALUES (?, 0, 0, ?) ON CONFLICT (name) DO NOTHING`,
-			name, sourceHost)
-		if err != nil {
-			return err
-		}
-		if n, err := res.RowsAffected(); err != nil || n == 1 {
-			return err
-		}
-		var id int64
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM stacks WHERE name = ?`, name).Scan(&id); err != nil {
-			return err
-		}
-		reusable, err := stackReusable(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		if !reusable {
-			return fmt.Errorf("stack %q: %w", name, ErrConflict)
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE stacks SET seen_present = 0, source_host = ? WHERE id = ?`, sourceHost, id)
+		_, err := createImportedStackTx(ctx, tx, name, sourceHost)
 		return err
 	})
 	if err != nil {
 		return Stack{}, fmt.Errorf("creating stack %q: %w", name, err)
+	}
+	return s.StackByName(ctx, name)
+}
+
+// createImportedStackTx inserts the record of an imported stack inside tx
+// (or reuses an unused one, see CreateImportedStack) and returns its id.
+func createImportedStackTx(ctx context.Context, tx *sql.Tx, name, sourceHost string) (int64, error) {
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO stacks (name, present, seen_present, source_host) VALUES (?, 0, 0, ?) ON CONFLICT (name) DO NOTHING`,
+		name, sourceHost)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	var id int64
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM stacks WHERE name = ?`, name).Scan(&id); err != nil {
+		return 0, err
+	}
+	if n == 0 {
+		// The name exists: reuse the record only if it is unused.
+		reusable, err := stackReusable(ctx, tx, id)
+		if err != nil {
+			return 0, err
+		}
+		if !reusable {
+			return 0, fmt.Errorf("stack %q: %w", name, ErrConflict)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE stacks SET seen_present = 0, source_host = ? WHERE id = ?`, sourceHost, id); err != nil {
+			return 0, err
+		}
+	}
+	return id, nil
+}
+
+// ImportStack creates the record of an imported stack and assigns its
+// repository in one transaction: a failure leaves neither a stack
+// without its repository nor a repository assignment without a stack.
+func (s *Store) ImportStack(ctx context.Context, name, sourceHost string, repoID int64) (Stack, error) {
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		id, err := createImportedStackTx(ctx, tx, name, sourceHost)
+		if err != nil {
+			return err
+		}
+		return setStackRepositoryTx(ctx, tx, id, repoID)
+	})
+	if err != nil {
+		return Stack{}, fmt.Errorf("importing stack %q: %w", name, err)
 	}
 	return s.StackByName(ctx, name)
 }

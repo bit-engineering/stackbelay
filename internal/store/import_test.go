@@ -220,3 +220,41 @@ func TestForgetStackAndReuse(t *testing.T) {
 		t.Fatalf("unknown stack: %v", err)
 	}
 }
+
+func TestImportStackAtomic(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	repo, err := s.CreateRepository(ctx, "nas", "/repos/web", "pw", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Success: the stack exists with its repository assigned.
+	st, err := s.ImportStack(ctx, "cloud", "host-a", repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Name != "cloud" || st.SourceHost != "host-a" {
+		t.Fatalf("imported stack %+v", st)
+	}
+	ri, err := s.RepositoryInfoForStack(ctx, st.ID)
+	if err != nil || ri.ID != repo {
+		t.Fatalf("repository of the imported stack: %+v, %v", ri, err)
+	}
+
+	// Failure: an unknown repository rolls the whole import back — no
+	// stack without its repository is left behind.
+	if _, err := s.ImportStack(ctx, "broken", "host-a", 999999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown repository: %v", err)
+	}
+	if _, err := s.StackByName(ctx, "broken"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("stack left behind after the failed import: %v", err)
+	}
+
+	// Conflict: an existing used name still refuses, and the existing
+	// stack keeps its repository.
+	stackID(t, s, "web")
+	if _, err := s.ImportStack(ctx, "web", "host-a", repo); !errors.Is(err, ErrConflict) {
+		t.Fatalf("import over an existing stack: %v", err)
+	}
+}

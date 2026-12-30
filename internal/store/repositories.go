@@ -273,30 +273,36 @@ func (s *Store) DeleteRepository(ctx context.Context, id int64) error {
 // stack's repository. An unknown stack or repository gives ErrNotFound.
 func (s *Store) SetStackRepository(ctx context.Context, stackID, repoID int64) error {
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		var ref any // NULL for "none"
-		if repoID != 0 {
-			var n int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM repositories WHERE id = ?`, repoID).Scan(&n); err != nil {
-				return err
-			}
-			if n == 0 {
-				return fmt.Errorf("repository %d: %w", repoID, ErrNotFound)
-			}
-			ref = repoID
-		}
-		res, err := tx.ExecContext(ctx, `UPDATE stacks SET repository_id = ? WHERE id = ?`, ref, stackID)
-		if err != nil {
-			return err
-		}
-		if n, err := res.RowsAffected(); err != nil {
-			return err
-		} else if n == 0 {
-			return fmt.Errorf("stack %d: %w", stackID, ErrNotFound)
-		}
-		return nil
+		return setStackRepositoryTx(ctx, tx, stackID, repoID)
 	})
 	if err != nil {
 		return fmt.Errorf("setting repository of stack %d: %w", stackID, err)
+	}
+	return nil
+}
+
+// setStackRepositoryTx assigns the repository inside tx; repoID 0 removes
+// the assignment. An unknown stack or repository gives ErrNotFound.
+func setStackRepositoryTx(ctx context.Context, tx *sql.Tx, stackID, repoID int64) error {
+	var ref any // NULL for "none"
+	if repoID != 0 {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM repositories WHERE id = ?`, repoID).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("repository %d: %w", repoID, ErrNotFound)
+		}
+		ref = repoID
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE stacks SET repository_id = ? WHERE id = ?`, ref, stackID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return fmt.Errorf("stack %d: %w", stackID, ErrNotFound)
 	}
 	return nil
 }
