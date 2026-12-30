@@ -149,3 +149,40 @@ func TestImportRejectsStackOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateImportDirErrors(t *testing.T) {
+	e := newEnv(t)
+	log := e.p.logger()
+	root := t.TempDir()
+
+	// A file at the target path: the error names the real cause, not
+	// the mkdir "file exists".
+	file := filepath.Join(root, "afile")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.p.createImportDir(log, file, "old-host"); err == nil || !strings.Contains(err.Error(), "is not a directory") {
+		t.Errorf("file at target: err = %v", err)
+	}
+
+	// A directory without the incomplete marker.
+	plain := filepath.Join(root, "plain")
+	if err := os.Mkdir(plain, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.p.createImportDir(log, plain, "old-host"); err == nil || !strings.Contains(err.Error(), "not an incomplete import") {
+		t.Errorf("plain directory: err = %v", err)
+	}
+
+	// A directory with the marker: the import continues.
+	marked := filepath.Join(root, "marked")
+	if err := os.Mkdir(marked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(marked, stacks.IncompleteMarker), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.p.createImportDir(log, marked, "old-host"); err != nil {
+		t.Errorf("incomplete import refused: %v", err)
+	}
+}

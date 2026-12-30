@@ -92,8 +92,15 @@ func (p *Pipeline) createImportDir(log *slog.Logger, dir, fromHost string) error
 	case !errors.Is(err, fs.ErrExist):
 		return fmt.Errorf("creating stack directory: %w", err)
 	}
-	if fi, lerr := os.Lstat(dir); lerr != nil || !fi.IsDir() || !stacks.RestoreIncomplete(dir) {
-		return fmt.Errorf("creating stack directory: %w", err)
+	fi, lerr := os.Lstat(dir)
+	if lerr != nil {
+		return fmt.Errorf("checking the existing stack directory: %w", lerr)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("creating stack directory: %s exists and is not a directory", dir)
+	}
+	if !stacks.RestoreIncomplete(dir) {
+		return fmt.Errorf("creating stack directory: %s exists but is not an incomplete import", dir)
 	}
 	log.Info("continuing an incomplete import (only missing and changed files are downloaded)", "dir", dir, "from_host", fromHost)
 	return nil
