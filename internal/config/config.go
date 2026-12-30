@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -15,8 +14,10 @@ import (
 
 // Worker is the configuration of the worker binary.
 type Worker struct {
-	StacksRoot string        // STACKS_ROOT, absolute
-	Hostname   string        // STACKBELAY_HOSTNAME, passed to restic --host
+	StacksRoot string // STACKS_ROOT, absolute
+	// Hostname is passed to restic --host. Required: inside a container
+	// os.Hostname() is a random container id (STACKBELAY_HOSTNAME).
+	Hostname   string
 	JobTimeout time.Duration // STACKBELAY_JOB_TIMEOUT, default DefaultJobTimeout
 	// DowntimeTimeout bounds stop -> final snapshot of a backup, update or
 	// compose apply (STACKBELAY_DOWNTIME_TIMEOUT, default
@@ -51,11 +52,10 @@ func LoadWorker(getenv func(string) string) (Worker, error) {
 	c.StacksRoot, errs = absPath(getenv, "STACKS_ROOT", "", errs)
 
 	if c.Hostname == "" {
-		h, err := os.Hostname()
-		if err != nil {
-			errs = append(errs, fmt.Errorf("STACKBELAY_HOSTNAME not set and hostname unavailable: %w", err))
-		}
-		c.Hostname = h
+		// Required, like the manager's: inside a container os.Hostname()
+		// is a random container id, and a silent fallback would fragment
+		// the restic --host identity without any error.
+		errs = append(errs, errors.New("STACKBELAY_HOSTNAME is required (name of the Docker host, used as restic --host)"))
 	}
 
 	// The repository is optional here: an update of a stack without

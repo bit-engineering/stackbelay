@@ -66,10 +66,21 @@ func TestLoadWorkerErrors(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error")
 	}
-	for _, want := range []string{"STACKS_ROOT", "STACKBELAY_JOB_TIMEOUT", "STACKBELAY_LOG_LEVEL"} {
+	for _, want := range []string{"STACKS_ROOT", "STACKBELAY_HOSTNAME", "STACKBELAY_JOB_TIMEOUT", "STACKBELAY_LOG_LEVEL"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error does not mention %s: %v", want, err)
 		}
+	}
+}
+
+// TestLoadWorkerHostnameRequired: the worker fails fast without
+// STACKBELAY_HOSTNAME, like the manager — a silent os.Hostname()
+// fallback would fragment the restic --host identity (inside a
+// container it is a random container id).
+func TestLoadWorkerHostnameRequired(t *testing.T) {
+	_, err := LoadWorker(lookup(map[string]string{"STACKS_ROOT": "/home/docker"}))
+	if err == nil || !strings.Contains(err.Error(), "STACKBELAY_HOSTNAME is required") {
+		t.Fatalf("err = %v, want the STACKBELAY_HOSTNAME error", err)
 	}
 }
 
