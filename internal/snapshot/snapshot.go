@@ -1,0 +1,230 @@
+// Package snapshot implements the ephemeral change-rollback points of
+// issue #76: a snapshot taken only while a change job (update, compose
+// apply) runs and deleted after success or revert. It is not a backup.
+//
+// The snapshot lives inside the stack directory under a hidden name,
+// which guarantees the same filesystem as the stack's files — required
+// by the reflink method (issue #78) — and is invisible to stack discovery
+// (which scans the top level of STACKS_ROOT). When the backup flow is
+// wired up, DirName must be excluded from restic backups and stack size
+// calculations so the snapshot never backs up itself.
+package snapshot
+
+import (
+	"archive/tar"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/klauspost/compress/zstd"
+)
+
+// DirName is the hidden directory inside the stack directory holding the
+// ephemeral snapshot (issue #76).
+const DirName = ".stackbelay-snapshot"
+
+// TarFile is the tar.zst snapshot file name inside DirName.
+const TarFile = "snapshot.tar.zst"
+
+// Rollback methods of the ordered list (issue #76): at job start the first
+// checked and available method wins.
+const (
+	MethodRestic = "restic" // restic snapshot of the configured repository
+	MethodTar    = "tar"    // tar.zst copy inside the stack directory
+	MethodNone   = "none"   // continue without (DANGEROUS, gated by issue #77)
+)
+
+// Dir returns the snapshot directory inside the stack directory.
+func Dir(stackDir string) string { return filepath.Join(stackDir, DirName) }
+
+// Tar writes a tar.zst snapshot of stackDir into Dir(stackDir). The file
+// is written under a temporary name and renamed into place only when the
+// whole walk completed, so a partial snapshot is never visible (atomic
+// publish, issue #76). The snapshot directory itself is excluded from the
+// walk. Filesystem boundaries are crossed — a tar copy pays full size for
+// mounted data; the reflink method (issue #78) fails at boundaries instead.
+func Tar(ctx context.Context, stackDir string) error {
+	if info, err := os.Stat(stackDir); err != nil || !info.IsDir() {
+		return fmt.Errorf("stack directory %s: %w", stackDir, err)
+	}
+	dir := Dir(stackDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("creating snapshot directory: %w", err)
+	}
+	tmp, err := os.CreateTemp(dir, ".tmp-*.tar.zst")
+	if err != nil {
+		return fmt.Errorf("creating temporary snapshot: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName) // no-op after the rename
+
+	zw, err := zstd.NewWriter(tmp)
+	if err != nil {
+		tmp.Close()
+		return fmt.Errorf("creating zstd writer: %w", err)
+	}
+	tw := tar.NewWriter(zw)
+
+	walkErr := filepath.WalkDir(stackDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if d.IsDir() && path == dir {
+			return filepath.SkipDir // never snapshot the snapshot
+		}
+		rel, err := filepath.Rel(stackDir, path)
+		if err != nil || rel == "." {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		hdr := &tar.Header{Name: filepath.ToSlash(rel), Mode: int64(info.Mode()) & 0o7777, ModTime: info.ModTime()}
+		switch {
+		case d.IsDir():
+			hdr.Typeflag = tar.TypeDir
+			hdr.Name += "/"
+			return tw.WriteHeader(hdr)
+		case d.Type()&os.ModeSymlink != 0:
+			target, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			hdr.Typeflag = tar.TypeSymlink
+			hdr.Linkname = target
+			return tw.WriteHeader(hdr)
+		case d.Type().IsRegular():
+			hdr.Typeflag = tar.TypeReg
+			hdr.Size = info.Size()
+			if err := tw.WriteHeader(hdr); err != nil {
+				return err
+			}
+			f, err := os.Open(path)
+			if err != nil {
+				return err
+			}
+			_, copyErr := io.Copy(tw, f)
+			closeErr := f.Close()
+			if copyErr != nil {
+				return copyErr
+			}
+			return closeErr
+		default:
+			return nil // sockets, devices, ...: skipped
+		}
+	})
+	if walkErr != nil {
+		tw.Close()
+		zw.Close()
+		tmp.Close()
+		return fmt.Errorf("walking the stack directory: %w", walkErr)
+	}
+	if err := tw.Close(); err != nil {
+		zw.Close()
+		tmp.Close()
+		return fmt.Errorf("finishing the tar archive: %w", err)
+	}
+	if err := zw.Close(); err != nil {
+		tmp.Close()
+		return fmt.Errorf("finishing the zstd stream: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("closing the snapshot file: %w", err)
+	}
+	if err := os.Rename(tmpName, filepath.Join(dir, TarFile)); err != nil {
+		return fmt.Errorf("publishing the snapshot: %w", err)
+	}
+	return nil
+}
+
+// TarRestore extracts the tar.zst snapshot back over stackDir: every entry
+// of the snapshot is rewritten with its recorded mode. Like the restic
+// rollback, files created after the snapshot was taken are left in place.
+// The snapshot directory itself is never touched.
+func TarRestore(ctx context.Context, stackDir string) error {
+	f, err := os.Open(filepath.Join(Dir(stackDir), TarFile))
+	if err != nil {
+		return fmt.Errorf("opening the snapshot: %w", err)
+	}
+	defer f.Close()
+	zr, err := zstd.NewReader(f)
+	if err != nil {
+		return fmt.Errorf("creating zstd reader: %w", err)
+	}
+	defer zr.Close()
+	tr := tar.NewReader(zr)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("reading the snapshot: %w", err)
+		}
+		name := filepath.FromSlash(hdr.Name)
+		if name == "" || filepath.IsAbs(name) || name == ".." ||
+			strings.HasPrefix(name, ".."+string(os.PathSeparator)) {
+			return fmt.Errorf("unsafe path in snapshot: %q", hdr.Name)
+		}
+		target := filepath.Join(stackDir, name)
+		mode := os.FileMode(hdr.Mode) & 0o7777
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(target, mode); err != nil {
+				return err
+			}
+			if err := os.Chmod(target, mode); err != nil {
+				return err
+			}
+		case tar.TypeSymlink:
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			if err := os.Symlink(hdr.Linkname, target); err != nil {
+				return err
+			}
+		case tar.TypeReg:
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			out, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+			if err != nil {
+				return err
+			}
+			_, copyErr := io.Copy(out, tr)
+			closeErr := out.Close()
+			if copyErr != nil {
+				return copyErr
+			}
+			if closeErr != nil {
+				return closeErr
+			}
+			if err := os.Chmod(target, mode); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// Cleanup removes the snapshot directory (after success or revert, issue #76).
+func Cleanup(stackDir string) error {
+	if err := os.RemoveAll(Dir(stackDir)); err != nil {
+		return fmt.Errorf("removing the snapshot: %w", err)
+	}
+	return nil
+}
