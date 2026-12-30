@@ -185,6 +185,32 @@ func TestTarMissingStackDir(t *testing.T) {
 	}
 }
 
+// TestStatDirNotADirectory: a path that exists but is not a directory
+// gets a clear error — a %w verb with the nil stat error would print
+// "%!w(<nil>)".
+func TestStatDirNotADirectory(t *testing.T) {
+	stack := t.TempDir()
+	file := filepath.Join(stack, "file")
+	writeFile(t, file, "x", 0o644)
+	// The reflink snapshot path exists as a file, not a directory.
+	writeFile(t, filepath.Join(Dir(stack), ReflinkDirName), "x", 0o644)
+	for _, err := range []error{
+		Tar(context.Background(), file),
+		Engine{}.Copy(context.Background(), file),
+		Engine{}.Restore(context.Background(), stack, nil),
+	} {
+		if err == nil {
+			t.Fatal("expected an error for a non-directory path")
+		}
+		if strings.Contains(err.Error(), "%!w") {
+			t.Errorf("malformed error message: %v", err)
+		}
+		if !strings.Contains(err.Error(), "is not a directory") {
+			t.Errorf("error does not name the cause: %v", err)
+		}
+	}
+}
+
 func TestTarCancelled(t *testing.T) {
 	stack := t.TempDir()
 	writeFile(t, filepath.Join(stack, "compose.yml"), "services: {}\n", 0o644)

@@ -136,9 +136,9 @@ func (Engine) Probe(stackDir string) error {
 // fails the copy with a boundary error — the reflink entry is
 // unavailable and the method chain continues.
 func (Engine) Copy(ctx context.Context, stackDir string) error {
-	rootInfo, err := os.Stat(stackDir)
-	if err != nil || !rootInfo.IsDir() {
-		return fmt.Errorf("stack directory %s: %w", stackDir, err)
+	rootInfo, err := statDir(stackDir, "stack directory")
+	if err != nil {
+		return err
 	}
 	rootDev, err := devOf(rootInfo)
 	if err != nil {
@@ -270,8 +270,8 @@ func (Engine) Restore(ctx context.Context, stackDir string, exclude []string) er
 		return err
 	}
 	src := filepath.Join(Dir(stackDir), ReflinkDirName)
-	if info, err := os.Stat(src); err != nil || !info.IsDir() {
-		return fmt.Errorf("reflink snapshot %s: %w", src, err)
+	if _, err := statDir(src, "reflink snapshot"); err != nil {
+		return err
 	}
 	dir := Dir(stackDir)
 	seen := map[string]bool{}

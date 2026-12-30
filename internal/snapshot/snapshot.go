@@ -44,6 +44,20 @@ const (
 // Dir returns the snapshot directory inside the stack directory.
 func Dir(stackDir string) string { return filepath.Join(stackDir, DirName) }
 
+// statDir stats path and requires a directory. The two failure cases
+// get distinct errors: formatting a nil error with %w would print
+// "%!w(<nil>)".
+func statDir(path, what string) (fs.FileInfo, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("%s %s: %w", what, path, err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%s %s is not a directory", what, path)
+	}
+	return info, nil
+}
+
 // Tar writes a tar.zst snapshot of stackDir into Dir(stackDir). The file
 // is written under a temporary name and renamed into place only when the
 // whole walk completed, so a partial snapshot is never visible (atomic
@@ -51,8 +65,8 @@ func Dir(stackDir string) string { return filepath.Join(stackDir, DirName) }
 // walk. Filesystem boundaries are crossed — a tar copy pays full size for
 // mounted data; the reflink method (issue #78) fails at boundaries instead.
 func Tar(ctx context.Context, stackDir string) error {
-	if info, err := os.Stat(stackDir); err != nil || !info.IsDir() {
-		return fmt.Errorf("stack directory %s: %w", stackDir, err)
+	if _, err := statDir(stackDir, "stack directory"); err != nil {
+		return err
 	}
 	dir := Dir(stackDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
