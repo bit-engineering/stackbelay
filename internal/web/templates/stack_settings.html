@@ -31,7 +31,7 @@
   <form method="post" action="/stacks/{{.Stack.Name}}/rollback-methods" class="card wide">
     <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
     {{- range .RollbackMethods}}{{if not .Hidden}}
-    <label style="display: block; margin: .5rem 0;{{if .Danger}} color: var(--error);{{end}}">
+    <label class="method{{if .Danger}} danger{{end}}">
       <input type="checkbox" name="method" value="{{.Method}}"{{if .Checked}} checked{{end}}
         {{- if .Danger}} data-confirm-checked="Enable continue-without? A failed change is not rolled back and leaves the stack as it is. Only enable it if you have backups outside StackBelay."{{end}}>
       <strong>{{.Name}}</strong>
