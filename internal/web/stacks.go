@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 
 	"github.com/bit-engineering/stackbelay/internal/auth"
 	"github.com/bit-engineering/stackbelay/internal/jobs"
+	"github.com/bit-engineering/stackbelay/internal/snapshot"
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 	"github.com/bit-engineering/stackbelay/internal/store"
 )
@@ -166,7 +168,11 @@ type settingsTab struct {
 	// method chain: scheduled updates run without a rollback point
 	// (standing warning on the form, issue #76/#77).
 	ScheduleWithoutRollback bool
-	TimeZone                string // the manager's time zone, in which schedules run
+	// RollbackMethods are the rows of the rollback-method list editor
+	// (issue #76): every known method in canonical order with its checked
+	// state and availability.
+	RollbackMethods []rollbackMethodRow
+	TimeZone        string // the manager's time zone, in which schedules run
 	// SourceHosts are the hosts the stack can list snapshots of (this
 	// host first); SourceHost is the chosen one.
 	SourceHosts          []string
@@ -380,6 +386,7 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, st store
 		TimeZone:    s.zoneName() + s.now().In(s.loc()).Format(" (MST, -07:00)"),
 	}
 	page.ScheduleWithoutRollback = st.SelectMethods(repo.Exists, s.AllowNoBackup).WonWithoutSnapshot
+	page.RollbackMethods = rollbackMethodRows(st, repo.Exists, s.AllowNoBackup)
 	page.NewSchedule = v.NewSchedule
 	page.AllSchedulesEnabled, page.AllSchedulesDisabled = true, true
 	for _, sc := range scheds {
@@ -394,6 +401,88 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, st store
 	page.Forgettable = !st.Present && !s.pathExists(st.Name)
 	s.render(w, r, v.Status, "stack_settings.html",
 		pageData{Title: st.Name + " settings", Info: v.Info, Error: v.Error, Data: page})
+}
+
+// rollbackMethodRow is one row of the rollback-method list editor
+// (issue #76).
+type rollbackMethodRow struct {
+	Method    string // snapshot.MethodRestic, MethodTar, MethodNone
+	Name      string // display name
+	Hint      string // one-line explanation
+	Checked   bool
+	Available bool // false: grayed, with Reason
+	Reason    string
+	Danger    bool // continue-without: danger styling, confirm on check
+	Hidden    bool // continue-without while the env gate is closed and unchecked
+}
+
+// rollbackMethodRows builds the rows of the rollback-method list editor
+// (issue #76/#77): every known method in canonical order with its checked
+// state and availability — the same evaluation (store.Stack.SelectMethods)
+// the dispatcher and the gates use. continue-without is hidden while
+// STACKBELAY_ALLOW_NO_BACKUP is unset and it is not checked; shown grayed
+// with the reason when it is checked.
+func rollbackMethodRows(st store.Stack, hasRepo, allowNoBackup bool) []rollbackMethodRow {
+	sel := st.SelectMethods(hasRepo, allowNoBackup)
+	checked := make(map[string]bool)
+	for _, m := range st.Methods() {
+		checked[m] = true
+	}
+	dropReason := make(map[string]string)
+	for _, d := range sel.Dropped {
+		dropReason[d.Method] = d.Reason
+	}
+	names := map[string]string{
+		snapshot.MethodRestic: "Repository snapshot (restic)",
+		snapshot.MethodTar:    "tar snapshot (tar.zst)",
+		snapshot.MethodNone:   "Continue without a rollback point",
+	}
+	hints := map[string]string{
+		snapshot.MethodRestic: "A snapshot in the stack's repository. Grayed while no repository is assigned — it activates automatically once one is.",
+		snapshot.MethodTar:    "A tar.zst snapshot inside the stack directory, deleted after a successful change or a completed rollback; retained as the manual recovery point after a failure.",
+		snapshot.MethodNone:   "DANGEROUS: a failed change is not rolled back and leaves the stack as it is. Only check it if you have backups outside StackBelay.",
+	}
+	var rows []rollbackMethodRow
+	for _, m := range store.AllRollbackMethods() {
+		row := rollbackMethodRow{Method: m, Name: names[m], Hint: hints[m], Checked: checked[m], Available: true}
+		if reason, ok := dropReason[m]; ok {
+			row.Available, row.Reason = false, reason
+		}
+		if m == snapshot.MethodNone {
+			row.Danger = true
+			row.Hidden = !allowNoBackup && !row.Checked
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// setRollbackMethods saves the stack's checked rollback methods (admin
+// only, issue #76/#77). The one-time confirmation of continue-without
+// happens in the browser when it is checked; the server re-checks the env
+// gate, so a crafted post cannot smuggle it in.
+func (s *Server) setRollbackMethods(w http.ResponseWriter, r *http.Request) {
+	st, _, ok := s.loadStack(w, r, auth.ActionView) // the route requires an admin
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		s.internalError(w, r, "parsing form", err)
+		return
+	}
+	methods := r.Form["method"]
+	if !s.AllowNoBackup && slices.Contains(methods, snapshot.MethodNone) {
+		s.renderSettings(w, r, st, settingsView{Status: http.StatusBadRequest,
+			Error: "Continue without a rollback point requires STACKBELAY_ALLOW_NO_BACKUP."})
+		return
+	}
+	if err := s.Store.SetRollbackMethods(r.Context(), st.ID, methods); err != nil {
+		s.renderSettings(w, r, st, settingsView{Status: http.StatusBadRequest, Error: err.Error()})
+		return
+	}
+	s.audit(r, store.AuditEntry{UserID: authFrom(r.Context()).User.ID, Action: "stack.rollback-methods", StackID: st.ID,
+		Detail: fmt.Sprintf("rollback methods: %s", store.FormatRollbackMethods(store.CanonicalRollbackMethods(methods)))})
+	http.Redirect(w, r, settingsURL(st), http.StatusSeeOther) //nolint:gosec // G710: same-site path, see settingsURL
 }
 
 // permissionRows lists all non-admin users with their permission on st.

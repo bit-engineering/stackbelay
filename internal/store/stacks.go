@@ -431,6 +431,10 @@ func CanonicalRollbackMethods(methods []string) []string {
 	return append(out, unknown...)
 }
 
+// AllRollbackMethods returns every known rollback method in canonical
+// order (issue #76): the rows of the settings-UI list editor.
+func AllRollbackMethods() []string { return slices.Clone(rollbackMethodOrder) }
+
 // MethodDrop is a rollback-method list entry that is not available by
 // configuration (issue #76), with the reason.
 type MethodDrop struct {

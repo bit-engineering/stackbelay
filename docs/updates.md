@@ -71,6 +71,12 @@ too (safer, but the tar snapshot costs space and downtime); admins who
 want to continue without a rollback point set
 `STACKBELAY_ALLOW_NO_BACKUP` and check `none` themselves.
 
+The list is edited on the stack's Settings tab ("Rollback methods"):
+checkboxes in the fixed order, each with its availability (grayed entries
+show the reason). continue-without is confirmed once, when it is checked;
+while `STACKBELAY_ALLOW_NO_BACKUP` is unset the row is hidden (or grayed
+when already checked).
+
 Locally built images are not rebuilt.
 
 ## Schedules

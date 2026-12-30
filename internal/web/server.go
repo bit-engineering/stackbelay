@@ -235,6 +235,7 @@ func (s *Server) Handler() (http.Handler, error) {
 				r.Get("/stacks/{name}/compose", s.stackCompose)
 				r.Post("/stacks/{name}/compose", s.applyCompose)
 				r.Get("/stacks/{name}/settings", s.stackSettings)
+				r.Post("/stacks/{name}/rollback-methods", s.setRollbackMethods)
 				r.Post("/stacks/{name}/repository", s.setStackRepository)
 				r.Post("/stacks/{name}/permissions", s.setPermission)
 				r.Post("/stacks/{name}/schedules/enabled", s.setAllSchedulesEnabled)

@@ -24,6 +24,27 @@
 </section>
 
 <section>
+  <h2>Rollback methods</h2>
+  <p class="hint">The checked methods a change (update, compose apply) tries for its rollback point, in this fixed
+    order: the first <em>available</em> entry wins at job start. Grayed entries are skipped until they become
+    available (see docs/updates.md).</p>
+  <form method="post" action="/stacks/{{.Stack.Name}}/rollback-methods" class="card wide">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    {{- range .RollbackMethods}}{{if not .Hidden}}
+    <label style="display: block; margin: .5rem 0;{{if .Danger}} color: var(--error);{{end}}">
+      <input type="checkbox" name="method" value="{{.Method}}"{{if .Checked}} checked{{end}}
+        {{- if .Danger}} data-confirm-checked="Enable continue-without? A failed change is not rolled back and leaves the stack as it is. Only enable it if you have backups outside StackBelay."{{end}}>
+      <strong>{{.Name}}</strong>
+      {{- if .Available}} <span class="pill ok">available</span>
+      {{- else}} <span class="pill warn">grayed: {{.Reason}}</span>{{end}}
+      <br><span class="hint">{{.Hint}}</span>
+    </label>
+    {{- end}}{{end}}
+    <div><button type="submit">Save rollback methods</button></div>
+  </form>
+</section>
+
+<section>
   <h2>Source host</h2>
   <form method="post" action="/stacks/{{.Stack.Name}}/source-host" class="card wide">
     <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
@@ -131,9 +152,7 @@
   <p class="hint">No schedules: this stack is only backed up and updated manually.</p>
   {{- end}}
 
-  {{- /* data-confirm-when: static/forms.js asks only for update schedules. */}}
-  <form method="post" action="/stacks/{{.Stack.Name}}/schedules" class="card wide" autocomplete="off"
-        {{- if .ScheduleWithoutRollback}} data-confirm="Schedule updates of {{.Stack.Name}} without a rollback point? A failed update is not rolled back and leaves the stack as it is." data-confirm-when="job_type=update"{{end}}>
+  <form method="post" action="/stacks/{{.Stack.Name}}/schedules" class="card wide" autocomplete="off">
     <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
     <label>Cron expression
       <input name="cron_expr" required maxlength="100" spellcheck="false" placeholder="0 3 * * *"

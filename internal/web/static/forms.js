@@ -2,9 +2,10 @@
 // JavaScript all forms work as they are (the server checks everything).
 //
 // - data-confirm="<question>": ask before submitting (e.g. stop or
-//   restart a stack, an update without backup). With
-//   data-confirm-when="<field>=<value>" only if that field of the form has
-//   the value (e.g. the job type of a schedule).
+//   restart a stack).
+// - data-confirm-checked="<question>" on a checkbox: ask when it is
+//   checked (e.g. continue-without); cancelled, it is unchecked again.
+//   The one-time confirmation of a dangerous option.
 // - data-enable-when="<field>=<value>" on an input: the input is enabled
 //   only while that field of its form has the value, otherwise disabled
 //   and unchecked (e.g. an update-only option of a schedule while
@@ -27,11 +28,6 @@
 		return field !== undefined && field.value === when.slice(i + 1);
 	}
 
-	function confirmApplies(form) {
-		var when = form.getAttribute("data-confirm-when");
-		return !when || fieldIs(form, when);
-	}
-
 	function updateEnabled() {
 		var inputs = document.querySelectorAll("[data-enable-when]");
 		for (var i = 0; i < inputs.length; i++) {
@@ -46,6 +42,19 @@
 
 	updateEnabled();
 	document.addEventListener("change", updateEnabled);
+
+	// data-confirm-checked: ask when a checkbox is checked; cancelled,
+	// uncheck it again (the server checks everything anyway).
+	document.addEventListener("change", function (e) {
+		var input = e.target;
+		if (!input.getAttribute || input.type !== "checkbox" || !input.checked) {
+			return;
+		}
+		var question = input.getAttribute("data-confirm-checked");
+		if (question && !window.confirm(question)) {
+			input.checked = false;
+		}
+	});
 
 	function markBusy(form, button) {
 		if (!button) {
@@ -70,7 +79,7 @@
 			return;
 		}
 		var question = form.getAttribute("data-confirm");
-		if (question && confirmApplies(form) && !window.confirm(question)) {
+		if (question && !window.confirm(question)) {
 			e.preventDefault();
 			return;
 		}

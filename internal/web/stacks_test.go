@@ -488,3 +488,90 @@ func mustStack(t *testing.T, e *testEnv, name string) store.Stack {
 	}
 	return st
 }
+
+// Issue #76 slice 4: the settings tab edits the stack's rollback-method
+// list — the checked methods in canonical order with their availability,
+// continue-without hidden or grayed per the env gate and confirmed once
+// when checked (in the browser; the server re-checks the gate).
+func TestRollbackMethodsEditor(t *testing.T) {
+	e, alice, _ := setupJobsEnv(t) // web has a repository, db none; env gate open
+	ctx := context.Background()
+	db, _ := e.st.StackByName(ctx, "db")
+
+	// web (repository, default list 'restic,tar'): both checked and
+	// available; continue-without offered with the check-time confirmation.
+	r := e.get("/stacks/web/settings")
+	for _, want := range []string{
+		`action="/stacks/web/rollback-methods"`,
+		`name="method" value="restic" checked`,
+		`name="method" value="tar" checked`,
+		`name="method" value="none"`,
+		`data-confirm-checked="Enable continue-without?`,
+	} {
+		if !strings.Contains(r.body, want) {
+			t.Errorf("settings of web lack %q", want)
+		}
+	}
+	if strings.Contains(r.body, `value="none" checked`) {
+		t.Error("continue-without checked by default")
+	}
+
+	// db (no repository, default list): restic checked but grayed, tar
+	// checked and available.
+	r = e.get("/stacks/db/settings")
+	if !strings.Contains(r.body, `value="restic" checked`) ||
+		!strings.Contains(r.body, "grayed: the stack has no repository configured") {
+		t.Errorf("settings of db: restic not grayed-checked:\n%s", r.body)
+	}
+
+	// Continue-without hidden while the env gate is closed and unchecked.
+	e.server.AllowNoBackup = false
+	if r := e.get("/stacks/db/settings"); strings.Contains(r.body, `value="none"`) {
+		t.Error("continue-without offered while the env gate is closed")
+	}
+
+	// ... shown grayed with the reason when checked but the gate is closed.
+	if err := e.st.SetRollbackMethods(ctx, db.ID, []string{"tar", "none"}); err != nil {
+		t.Fatal(err)
+	}
+	r = e.get("/stacks/db/settings")
+	if !strings.Contains(r.body, `value="none" checked`) ||
+		!strings.Contains(r.body, "STACKBELAY_ALLOW_NO_BACKUP is not set") {
+		t.Errorf("settings of db: checked continue-without not grayed-shown:\n%s", r.body)
+	}
+
+	// Saving stores the checked methods in canonical order.
+	e.server.AllowNoBackup = true
+	token := e.csrf("/stacks/db/settings")
+	r = e.post("/stacks/db/rollback-methods", url.Values{"csrf_token": {token}, "method": {"none", "restic", "tar"}})
+	if r.status != http.StatusSeeOther || r.location != "/stacks/db/settings" {
+		t.Fatalf("save rollback methods: %d %q", r.status, r.location)
+	}
+	if st, _ := e.st.StackByName(ctx, "db"); st.RollbackMethods != "restic,tar,none" {
+		t.Errorf("stored list = %q, want canonical restic,tar,none", st.RollbackMethods)
+	}
+
+	// A crafted post cannot smuggle continue-without past the env gate.
+	e.server.AllowNoBackup = false
+	r = e.post("/stacks/db/rollback-methods", url.Values{"csrf_token": {token}, "method": {"none"}})
+	if r.status != http.StatusBadRequest || !strings.Contains(r.body, "STACKBELAY_ALLOW_NO_BACKUP") {
+		t.Fatalf("gated save: %d", r.status)
+	}
+
+	// Empty and unknown lists are refused.
+	e.server.AllowNoBackup = true
+	r = e.post("/stacks/db/rollback-methods", url.Values{"csrf_token": {token}})
+	if r.status != http.StatusBadRequest || !strings.Contains(r.body, "at least one rollback method") {
+		t.Fatalf("empty save: %d", r.status)
+	}
+	r = e.post("/stacks/db/rollback-methods", url.Values{"csrf_token": {token}, "method": {"bogus"}})
+	if r.status != http.StatusBadRequest || !strings.Contains(r.body, "unknown rollback method") {
+		t.Fatalf("unknown method save: %d", r.status)
+	}
+
+	// Non-admins may not edit the list.
+	if r := e.do(alice, http.MethodPost, "/stacks/db/rollback-methods",
+		url.Values{"csrf_token": {token}, "method": {"tar"}}, nil); r.status != http.StatusForbidden {
+		t.Fatalf("alice save: %d", r.status)
+	}
+}

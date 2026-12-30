@@ -222,18 +222,21 @@ func TestUpdateScheduleWithoutRepository(t *testing.T) {
 	}
 
 	// With continue-without in the list (env gate open): the settings page
-	// warns standing and the schedule is created.
+	// warns standing — no per-save confirmation dialog (the one-time
+	// confirmation happens when none is checked, issue #76/#77).
 	if err := e.st.SetRollbackMethods(ctx, db.ID, []string{"none"}); err != nil {
 		t.Fatal(err)
 	}
 	r = e.get("/stacks/db/settings")
-	for _, want := range []string{"without a rollback point", `data-confirm-when="job_type=update"`,
-		`data-confirm="Schedule updates of db without a rollback point?`, "/static/forms.js"} {
-		if !strings.Contains(r.body, want) {
-			t.Errorf("settings of db lack %q", want)
+	if !strings.Contains(r.body, "rollback-method list runs updates") {
+		t.Errorf("settings of db lack the standing warning:\n%s", r.body)
+	}
+	for _, unwanted := range []string{`data-confirm-when`, `data-confirm="Schedule updates`} {
+		if strings.Contains(r.body, unwanted) {
+			t.Errorf("settings of db still confirm per save: %q", unwanted)
 		}
 	}
-	if r := e.get("/stacks/web/settings"); strings.Contains(r.body, "data-confirm-when") {
+	if r := e.get("/stacks/web/settings"); strings.Contains(r.body, "rollback-method list runs updates") {
 		t.Error("no-rollback warning offered on a stack with repository")
 	}
 	expect(t, form("db", nil), http.StatusSeeOther, "/stacks/db/settings")
