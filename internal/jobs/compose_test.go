@@ -57,6 +57,7 @@ func TestComposeApply(t *testing.T) {
 		"docker.Services", // services of the new file
 		"docker.Up app,db,never,worker",
 		"docker.WaitHealthy",
+		"docker.Services", // state-delta capture (issue #70)
 		"docker.Services", // images after the change
 	})
 	if res.Snapshot != "snap-final" || res.RolledBack {
@@ -133,9 +134,17 @@ func TestComposeApplyWithoutBackup(t *testing.T) {
 		wantFile  string
 	}{
 		{"success", nil, "", []string{"docker.Services", "docker.Stop", "docker.Services", "docker.Up app,db,never", "docker.WaitHealthy",
-			"docker.Services"}, newCompose},
-		{"unhealthy: not rolled back", func(e *env) { e.docker.failOn["WaitHealthy"] = errBoom }, "not rolled back (continue-without)",
-			[]string{"docker.Services", "docker.Stop", "docker.Services", "docker.Up app,db,never", "docker.WaitHealthy"}, newCompose},
+			"docker.Services", "docker.Services"}, newCompose},
+		// Issue #70: the health wait fails and a new problem appears
+		// (app unhealthy after, fine before) — continue-without has no
+		// rollback point: loud failure.
+		{"unhealthy: not rolled back", func(e *env) {
+			e.docker.failOn["WaitHealthy"] = errBoom
+			e.docker.afterUp = append([]docker.ServiceState(nil), e.docker.services...)
+			e.docker.afterUp[0].Health = "unhealthy"
+		}, "not rolled back (continue-without)",
+			[]string{"docker.Services", "docker.Stop", "docker.Services", "docker.Up app,db,never", "docker.WaitHealthy",
+				"docker.Services"}, newCompose},
 		{"stop fails: old containers restart, file unchanged", func(e *env) { e.docker.failOn["Stop"] = errBoom }, "stopping stack",
 			[]string{"docker.Services", "docker.Stop", "docker.Start app,db", "docker.WaitHealthy"}, "services:\n  app: {}\n"},
 	}
@@ -278,6 +287,7 @@ func TestComposeApplyEnvOnly(t *testing.T) {
 		"docker.Services", // services of the new files
 		"docker.Up app,db,never",
 		"docker.WaitHealthy",
+		"docker.Services", // state-delta capture (issue #70)
 		"docker.Services", // images after the change
 	})
 }

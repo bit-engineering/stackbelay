@@ -139,6 +139,11 @@ func TestChangeReflinkSnapshotFallbackExhausted(t *testing.T) {
 func TestChangeReflinkRollback(t *testing.T) {
 	e := newEnv(t)
 	e.docker.failOn["WaitHealthy"] = errBoom
+
+	// Issue #70: a new problem after the up (app unhealthy, fine
+	// before) — the state delta rolls the change back.
+	e.docker.afterUp = append([]docker.ServiceState(nil), e.docker.services...)
+	e.docker.afterUp[0].Health = "unhealthy"
 	c := change{name: "compose-apply", methods: []string{snapshot.MethodReflink},
 		apply: func(ctx context.Context, before []docker.ServiceState, running []string) ([]string, []string, bool, error) {
 			writeStackFile(t, e.stack.Dir, "data.txt", "changed")

@@ -64,6 +64,11 @@ type fakeDocker struct {
 	// on (the services of an edited compose file).
 	servicesAfter []docker.ServiceState
 	servicesCalls int
+	// afterUp, if set, replaces the services after a successful Up: the
+	// state the stack is really in once the change started. Issue #70
+	// tests model new and pre-existing problems with it (the state-delta
+	// capture, imagesChanged and the restore all see it).
+	afterUp []docker.ServiceState
 	// images is returned by ConfiguredImages.
 	images map[string]docker.ConfiguredImage
 }
@@ -133,7 +138,28 @@ func (f *fakeDocker) Up(ctx context.Context, dir string, composeFiles, services 
 		f.upFailures--
 		return errBoom
 	}
-	return f.fail("Up")
+	if err := f.fail("Up"); err != nil {
+		return err
+	}
+	// Model the up's effect on the state (issue #70 tests read the state
+	// after the change): the started services run now. afterUp, if set,
+	// is the authoritative post-up state and supersedes this.
+	markRunning := func(list []docker.ServiceState) {
+		for i := range list {
+			if services == nil || slices.Contains(services, list[i].Name) {
+				if list[i].State == "" || list[i].State == "exited" {
+					list[i].State = "running"
+				}
+			}
+		}
+	}
+	markRunning(f.services)
+	markRunning(f.servicesAfter)
+	if f.afterUp != nil {
+		f.services = f.afterUp
+		f.servicesAfter = nil
+	}
+	return nil
 }
 
 func (f *fakeDocker) EnsureImage(ctx context.Context, ref string) (bool, error) {

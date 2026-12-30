@@ -560,7 +560,18 @@ and the first **tried** entry wins (`Pipeline.resolveMethod`):
    fails at once). `result.images_changed` lists the services now running
    another image id; their previous image ids go into
    `result.replaced_images` (kept by the host cleanup for a while).
-7. Failure in 6:
+7. Failure in 6 — and success with a new problem anywhere in the stack:
+   **rollback by state delta** (issue #70). The stack's problem set (per
+   service and kind: not running / exited / restarting / unhealthy) is
+   captured at job start and again after the change settled; the change
+   rolls back iff a problem appears that was **not there before** — over
+   the whole stack, not only the changed services. A stack degraded before
+   and degraded the same way after is **accepted with a note** in the job
+   log (updating a degraded stack must stay possible; reverting a
+   pre-existing problem would be pointless). `starting` (healthcheck start
+   period) is a wait, not a problem; a settle timeout on a service that
+   was fine before counts as a new problem. A failed `compose up` itself
+   keeps the direct rollback. In detail:
    - with `restic`, `reflink` or `tar`: **automatic rollback** = restore
      of the rollback point, without safety snapshot, with pinned images
      (also after a cancel during 6; own 2 h limit). `result.rolled_back`.

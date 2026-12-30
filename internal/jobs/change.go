@@ -227,6 +227,13 @@ func logWonMethod(log *slog.Logger, stack stacks.Stack, tried int, method string
 // without backup it is left as it is. The tar snapshot is deleted after a
 // success or a completed rollback and retained otherwise (see the
 // preflight).
+//
+// Issue #70: whether a failed start rolls back is decided by state delta,
+// not by the health wait alone — the stack's problem set (per service and
+// kind) is captured at job start and after the change settled, and the
+// change rolls back iff a problem appears that was not there before. A
+// stack degraded before and degraded the same way after is accepted, with
+// a note in the job log.
 func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) (res ChangeResult, err error) {
 	log := p.logger().With("stack", stack.Name, "job", c.name)
 
@@ -283,6 +290,13 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 			"(it recreates the running services)", c.name)
 	}
 	log.Info("recorded stack state", "services", len(services), "running", running)
+	// Issue #70: the problem set at job start — the baseline of the
+	// state-delta decision after the change (rollback iff a problem
+	// appears that was not there before).
+	beforeProblems := problemSet(services)
+	if len(beforeProblems) > 0 {
+		log.Info("stack has pre-existing problems", "problems", formatProblems(sortedProblems(beforeProblems)))
+	}
 	// The image digests recorded here are those of the running containers,
 	// i.e. the versions before the change; the rollback pins them.
 	if err := p.writeMetadata(log, stack, services); err != nil {
@@ -396,15 +410,59 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 		return res, failure // nothing changed: the old containers start again
 	}
 	changed = true
+	healthWait := false
 	if failure == nil {
 		if len(start) == 0 {
 			log.Info("no services to start; the stack stays stopped")
 			return res, nil
 		}
-		if failure = p.upAndVerify(ctx, log, stack.Dir, start, verify); failure == nil {
-			res.ImagesChanged, res.ReplacedImages = p.imagesChanged(ctx, log, stack.Dir, services)
-			log.Info(c.name+" done", "images_changed", res.ImagesChanged, "replaced_images", res.ReplacedImages)
-			return res, nil
+		healthWait, failure = p.upAndVerify(ctx, log, stack.Dir, start, verify)
+	}
+	if failure == nil || healthWait {
+		// Issue #70: rollback by state delta — the health wait's verdict
+		// alone no longer decides. Capture the stack's problem set after
+		// the change settled and roll back iff a problem appears that was
+		// not there at job start (beforeProblems), over the whole stack,
+		// not only the changed services. A degraded stack that is
+		// degraded the same way after is accepted — with a note in the
+		// job log (accept ≠ hide). A failed "compose up" (healthWait ==
+		// false) and a failed apply keep today's direct rollback.
+		after, aerr := p.services(context.WithoutCancel(ctx), log, stack.Dir)
+		if aerr != nil {
+			// The state cannot be read: fall back to the health wait's
+			// verdict (today's behavior).
+			log.Warn("reading the stack state after the change; the state delta is not checked", "error", aerr)
+			if failure == nil {
+				res.ImagesChanged, res.ReplacedImages = p.imagesChanged(ctx, log, stack.Dir, services)
+				log.Info(c.name+" done", "images_changed", res.ImagesChanged, "replaced_images", res.ReplacedImages)
+				return res, nil
+			}
+		} else {
+			afterProblems := afterProblemSet(after, verify, errors.Is(failure, context.DeadlineExceeded))
+			fresh := newProblems(beforeProblems, afterProblems)
+			if len(fresh) == 0 {
+				// No new problem: accept the change. With pre-existing
+				// problems kept, the job log says so (accept ≠ hide) — at
+				// info level: a pre-existing condition is not a new alarm
+				// (the #76 warning policy reserves warnings for runtime
+				// degradation during the job; the Overview keeps flagging
+				// the stack).
+				if len(afterProblems) > 0 {
+					log.Info(c.name+" accepted; pre-existing problems kept",
+						"problems", formatProblems(sortedProblems(afterProblems)))
+				}
+				if failure != nil {
+					log.Warn("the health wait reported: "+failure.Error(), "stack", stack.Name)
+				}
+				res.ImagesChanged, res.ReplacedImages = p.imagesChanged(ctx, log, stack.Dir, services)
+				log.Info(c.name+" done", "images_changed", res.ImagesChanged, "replaced_images", res.ReplacedImages)
+				return res, nil
+			}
+			if failure == nil {
+				failure = fmt.Errorf("new problems after the change: %s", formatProblems(fresh))
+			} else {
+				failure = fmt.Errorf("%w (new problems: %s)", failure, formatProblems(fresh))
+			}
 		}
 	}
 	log.Error(c.name+" failed", "error", failure)
@@ -518,30 +576,33 @@ func (p *Pipeline) ephemeralRollback(ctx context.Context, log *slog.Logger, stac
 
 // upAndVerify recreates the services in start with "compose up" and waits
 // until those in verify run (and are healthy, if they have a
-// healthcheck). Unlike bringUp, a health problem is an error: it decides
-// whether the change is rolled back. Like bringUp it ignores the job's
-// cancellation: the stack is stopped and must come up.
-func (p *Pipeline) upAndVerify(ctx context.Context, log *slog.Logger, dir string, start, verify []string) error {
+// healthcheck). It reports whether a failure came from the health
+// wait (false: "compose up" itself failed) — runChange needs the
+// distinction for the state-delta decision (issue #70). Unlike bringUp,
+// a health problem is an error: it decides whether the change is rolled
+// back. Like bringUp it ignores the job's cancellation: the stack is
+// stopped and must come up.
+func (p *Pipeline) upAndVerify(ctx context.Context, log *slog.Logger, dir string, start, verify []string) (healthWait bool, err error) {
 	base := context.WithoutCancel(ctx)
 	uctx, cancel := context.WithTimeout(base, orDefault(p.StartTimeout, DefaultStartTimeout))
 	defer cancel()
 	log.Info("starting stack (compose up)", "services", start)
 	p.phase("recreating services")
 	if err := p.Docker.Up(uctx, dir, nil, start); err != nil {
-		return fmt.Errorf("starting stack: %w", err)
+		return false, fmt.Errorf("starting stack: %w", err)
 	}
 	p.markStarted()
 	if len(verify) == 0 {
-		return nil
+		return false, nil
 	}
 	hctx, hcancel := context.WithTimeout(base, orDefault(p.UpdateHealthTimeout, DefaultUpdateHealthTimeout))
 	defer hcancel()
 	log.Info("waiting until the services run and are healthy", "services", verify)
 	p.phase("waiting until healthy")
 	if err := p.Docker.WaitHealthy(hctx, dir, verify); err != nil {
-		return fmt.Errorf("stack is not healthy: %w", err)
+		return true, fmt.Errorf("stack is not healthy: %w", err)
 	}
-	return nil
+	return false, nil
 }
 
 // imagesChanged returns the services of before that were running and now

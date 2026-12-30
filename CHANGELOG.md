@@ -31,6 +31,17 @@ All notable changes to StackBelay. The format is based on
 
 ### Changed
 
+- **Rollback by state delta** (#70): a change job (update, compose apply)
+  captures the stack's problem set (per service and kind: not running /
+  exited / restarting / unhealthy) at job start and again after the change
+  settled, and rolls back iff a problem appears that was **not there
+  before** — over the whole stack, not only the changed services. A stack
+  that was degraded before and is degraded the same way after is accepted
+  with a note in the job log: updating or editing a degraded stack stays
+  possible. `starting` (healthcheck start period) is a wait, not a
+  problem; a settle timeout on a service that was fine before counts as a
+  new problem.
+
 - **Conventions adopted** (#75): process docs, shared skills and the sync
   tool copied from bit-engineering/conventions (v0.1.0, since updated to
   v0.1.1); `AGENTS.md` manifest added; workflow migrated to dev-main

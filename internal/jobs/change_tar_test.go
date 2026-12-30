@@ -74,6 +74,11 @@ func TestTarChangeRollback(t *testing.T) {
 	e := newEnv(t)
 	writeStackFile(t, e.stack.Dir, "old.txt", "old")
 	e.docker.failOn["WaitHealthy"] = errBoom
+
+	// Issue #70: a new problem after the up (app unhealthy, fine
+	// before) — the state delta rolls the change back.
+	e.docker.afterUp = append([]docker.ServiceState(nil), e.docker.services...)
+	e.docker.afterUp[0].Health = "unhealthy"
 	c := tarChange(func() error {
 		dir := e.stack.Dir
 		writeStackFile(t, dir, "data.txt", "changed")
@@ -133,6 +138,11 @@ func TestTarChangeRetainedSnapshotRefuses(t *testing.T) {
 func TestTarChangeFailedRollbackRetainsSnapshot(t *testing.T) {
 	e := newEnv(t)
 	e.docker.failOn["WaitHealthy"] = errBoom
+
+	// Issue #70: a new problem after the up (app unhealthy, fine
+	// before) — the state delta rolls the change back.
+	e.docker.afterUp = append([]docker.ServiceState(nil), e.docker.services...)
+	e.docker.afterUp[0].Health = "unhealthy"
 	c := tarChange(func() error {
 		writeStackFile(t, e.stack.Dir, "data.txt", "changed")
 		// Corrupt the snapshot so the restore fails.

@@ -25,8 +25,18 @@ compose file) or *pinned* (started by digest after a pinned restore).
    stack directory.
 3. `docker compose up --force-recreate` with the new images, then wait
    until every service runs and is healthy (5 minutes).
-4. If they do not come up: **automatic rollback**, a restore of the
-   rollback point from step 2 with the previous image versions pinned.
+4. **Rollback by state delta** (issue #70): the stack's problem set (per
+   service and kind — not running / exited / restarting / unhealthy) is
+   captured before the change and again after it settled. The change rolls
+   back — a restore of the rollback point from step 2 with the previous
+   image versions pinned — iff a problem appears that was **not there
+   before**, over the whole stack, not only the changed services. A stack
+   that was degraded before and is degraded the same way after is
+   **accepted with a note** in the job log: updating or editing a degraded
+   stack stays possible, and reverting a pre-existing problem (e.g. an
+   expired certificate on a host mount) would be pointless. `starting`
+   (healthcheck start period) is a wait, not a problem; a settle timeout
+   on a service that was fine before counts as a new problem.
 
 ## Rollback methods
 
