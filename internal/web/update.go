@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -106,6 +107,10 @@ type updatePage struct {
 	// chain: changes run without a rollback point (standing warning,
 	// issue #76/#77).
 	WithoutRollback bool
+	// RollbackChain is the stack's method chain as available by
+	// configuration, joined for the audit log; the worker re-resolves
+	// it at job start.
+	RollbackChain string
 	// NeedsRepo says the method chain needs the stack's repository.
 	NeedsRepo bool
 	// Unavailable says why jobs cannot be started right now.
@@ -140,6 +145,7 @@ func (s *Server) loadUpdatePage(w http.ResponseWriter, r *http.Request) (updateP
 		page.NoBackupMessage = gateMessage(sel)
 	}
 	page.WithoutRollback = sel.WonWithoutSnapshot
+	page.RollbackChain = strings.Join(sel.Chain, ",")
 	page.NeedsRepo = sel.NeedsRepo()
 	return page, st, true
 }
@@ -231,6 +237,6 @@ func (s *Server) startUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.submitJob(w, r, st, store.Job{Type: jobs.TypeUpdate},
-		fmt.Sprintf("update, backup: %t", page.HasRepo),
+		fmt.Sprintf("update, rollback chain: %s", page.RollbackChain),
 		page.NeedsRepo)
 }

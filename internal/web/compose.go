@@ -64,6 +64,10 @@ type composeTab struct {
 	// chain: changes run without a rollback point (standing warning,
 	// issue #76/#77).
 	WithoutRollback bool
+	// RollbackChain is the stack's method chain as available by
+	// configuration, joined for the audit log; the worker re-resolves
+	// it at job start.
+	RollbackChain string
 	// NeedsRepo says the method chain needs the stack's repository.
 	NeedsRepo bool
 	// NoBackupMessage is the gate message when the method chain has no
@@ -96,6 +100,7 @@ func (s *Server) loadComposeTab(r *http.Request, st store.Stack) (composeTab, st
 	page.HasRepo = err == nil
 	sel := st.SelectMethods(page.HasRepo, s.AllowNoBackup, s.reflinkOK(st))
 	page.WithoutRollback = sel.WonWithoutSnapshot
+	page.RollbackChain = strings.Join(sel.Chain, ",")
 	page.NeedsRepo = sel.NeedsRepo()
 	if len(sel.Chain) == 0 {
 		page.NoBackupMessage = gateMessage(sel)
@@ -347,6 +352,6 @@ func (s *Server) applyCompose(w http.ResponseWriter, r *http.Request) {
 		job.Options.EnvSHA256 = sum
 		details = append(details, fmt.Sprintf(".env: sha256 %s, %d bytes", sum, len(f.Content)))
 	}
-	s.submitJob(w, r, st, job, fmt.Sprintf("compose-apply of %s, backup: %t",
-		strings.Join(details, ", "), page.HasRepo), page.NeedsRepo)
+	s.submitJob(w, r, st, job, fmt.Sprintf("compose-apply of %s, rollback chain: %s",
+		strings.Join(details, ", "), page.RollbackChain), page.NeedsRepo)
 }
