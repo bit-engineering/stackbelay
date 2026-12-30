@@ -21,10 +21,12 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -o /out/ ./cmd/manager ./cmd/worker
 
 # docker CLI with the compose plugin (Alpine based); restic from Alpine.
+# openssh-client is explicit (not relied on from the mutable base tag):
+# restic's sftp backend shells out to ssh (issue #58).
 FROM docker:29-cli
 ARG VERSION=dev
-RUN apk add --no-cache restic \
- && restic version && docker compose version
+RUN apk add --no-cache restic openssh-client \
+ && restic version && docker compose version && ssh -V
 COPY --from=build /out/manager /out/worker /app/
 ENV STACKBELAY_DATA_DIR=/data
 EXPOSE 8080

@@ -11,7 +11,7 @@ import (
 )
 
 func TestNewTemplate(t *testing.T) {
-	cfg := TemplateConfig{StacksRoot: "/home/docker", JobsDir: "/data/jobs", Hostname: "host-a", JobTimeout: 72 * time.Hour,
+	cfg := TemplateConfig{StacksRoot: "/home/docker", JobsDir: "/data/jobs", DataDir: "/data", Hostname: "host-a", JobTimeout: 72 * time.Hour,
 		DowntimeTimeout: 90 * time.Minute, LockWait: "0s"}
 	stacksMount := docker.Mount{Type: "bind", Source: "/home/docker", Target: "/home/docker"}
 	socket := docker.Mount{Type: "bind", Source: "/run/user/1000/docker.sock", Target: "/var/run/docker.sock"}
@@ -27,6 +27,9 @@ func TestNewTemplate(t *testing.T) {
 		tpl.Jobs != (docker.Mount{Type: "bind", Source: "/home/docker/stackbelay/data/jobs"}) {
 		t.Fatalf("bind: %+v", tpl)
 	}
+	if len(tpl.Inherited) != 0 || len(tpl.InheritCollisions) != 0 {
+		t.Fatalf("standard mounts inherited: %+v %v", tpl.Inherited, tpl.InheritCollisions)
+	}
 
 	// /data as a named volume; an explicit worker image wins.
 	cfg.WorkerImage = "ghcr.io/x/stackbelay:1"
@@ -39,6 +42,9 @@ func TestNewTemplate(t *testing.T) {
 	if tpl.Image != "ghcr.io/x/stackbelay:1" || tpl.Socket != "/var/run/docker.sock" ||
 		tpl.Jobs != (docker.Mount{Type: "volume", Source: "stackbelay_data", SubPath: "jobs"}) {
 		t.Fatalf("volume: %+v", tpl)
+	}
+	if len(tpl.Inherited) != 0 {
+		t.Fatalf("data volume inherited: %+v", tpl.Inherited)
 	}
 	cs, err := tpl.Spec("01ABCDEFGHJKMNPQRSTVWXYZ01", restic.Repo{Location: "/r", Env: []string{"RESTIC_PASSWORD=pw"}})
 	if err != nil {
@@ -209,5 +215,76 @@ func TestTemplateDockerConfig(t *testing.T) {
 				t.Errorf("docker config mount = %+v, want %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestInheritedMounts covers the mount inheritance of issue #58: the
+// manager's own mounts reach every worker at the same target path and
+// with the same read-only flag, filtered by the decided rules.
+func TestInheritedMounts(t *testing.T) {
+	cfg := TemplateConfig{StacksRoot: "/home/docker", JobsDir: "/data/jobs", DataDir: "/data",
+		SecretKeyFile: "/etc/stackbelay/key", Hostname: "host-a"}
+	stacksMount := docker.Mount{Type: "bind", Source: "/home/docker", Target: "/home/docker"}
+	socket := docker.Mount{Type: "bind", Source: "/run/docker.sock", Target: "/var/run/docker.sock"}
+	data := docker.Mount{Type: "bind", Source: "/home/docker/stackbelay/data", Target: "/data"}
+	key := docker.Mount{Type: "bind", Source: "/home/docker/stackbelay/secrets", Target: "/etc/stackbelay", ReadOnly: true}
+	ssh := docker.Mount{Type: "bind", Source: "/home/docker/ssh", Target: "/root/.ssh", ReadOnly: true}
+	repo := docker.Mount{Type: "bind", Source: "/mnt/backup", Target: "/mnt/backup"}
+	namedVol := docker.Mount{Type: "volume", Source: "backup_nfs", Target: "/mnt/nfs", ReadOnly: true}
+	anon := docker.Mount{Type: "volume", Source: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", Target: "/anon"}
+	dockerCfg := docker.Mount{Type: "bind", Source: "/home/docker/.docker", Target: "/root/.docker"}
+	collide := docker.Mount{Type: "bind", Source: "/srv/job", Target: "/job"}
+
+	tpl, err := NewTemplate(cfg, &docker.SelfInfo{ImageID: "sha256:self", Mounts: []docker.Mount{
+		stacksMount, socket, data, key, ssh, repo, namedVol, anon, dockerCfg, collide,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Inherited: ssh keys, the repo bind, the named volume — modes as-is.
+	// Skipped silently: stacks root, socket, data dir, key file mount,
+	// anonymous volume, docker config (passed separately, forced ro).
+	want := []docker.Mount{ssh, repo, namedVol}
+	if !slices.Equal(tpl.Inherited, want) {
+		t.Fatalf("inherited: got %+v want %+v", tpl.Inherited, want)
+	}
+	if len(tpl.InheritCollisions) != 1 || !strings.Contains(tpl.InheritCollisions[0], "/job") {
+		t.Fatalf("collisions: %v", tpl.InheritCollisions)
+	}
+	// The docker config mount is passed separately, forced read-only.
+	if tpl.DockerConfig == nil || !tpl.DockerConfig.ReadOnly {
+		t.Fatalf("docker config: %+v", tpl.DockerConfig)
+	}
+
+	// Spec passes the inherited mounts through after the standard ones.
+	cs, err := tpl.Spec("01ABCDEFGHJKMNPQRSTVWXYZ01", restic.Repo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := cs.Mounts[len(cs.Mounts)-len(want):]
+	if !slices.Equal(got, want) {
+		t.Fatalf("spec mounts: got tail %+v want %+v", got, want)
+	}
+
+	// RepoLocalRoots: the stacks root plus the inherited targets.
+	wantRoots := []string{"/home/docker", "/root/.ssh", "/mnt/backup", "/mnt/nfs"}
+	if roots := tpl.RepoLocalRoots(); !slices.Equal(roots, wantRoots) {
+		t.Fatalf("roots: got %v want %v", roots, wantRoots)
+	}
+}
+
+// TestInheritedMountsHostBinary: without a container (self == nil) there
+// is nothing to inherit.
+func TestInheritedMountsHostBinary(t *testing.T) {
+	tpl, err := NewTemplate(TemplateConfig{StacksRoot: "/home/docker", JobsDir: "/data/jobs",
+		WorkerImage: "ghcr.io/x/stackbelay:1", Hostname: "host-a"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tpl.Inherited) != 0 || len(tpl.InheritCollisions) != 0 {
+		t.Fatalf("host binary inherits: %+v %v", tpl.Inherited, tpl.InheritCollisions)
+	}
+	if roots := tpl.RepoLocalRoots(); !slices.Equal(roots, []string{"/home/docker"}) {
+		t.Fatalf("roots: %v", roots)
 	}
 }

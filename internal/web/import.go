@@ -173,7 +173,7 @@ func (s *Server) listImport(w http.ResponseWriter, r *http.Request) {
 		pi.repoID, repo = stored.ID, stored.Restic()
 		page = importPage{RepoID: stored.ID, RepoName: stored.Name, Location: stored.Location}
 	} else {
-		in, echo, msg := parseRepoInput(r, nil)
+		in, echo, msg := parseRepoInput(r, nil, s.RepoLocalRoots)
 		if msg != "" {
 			fail(http.StatusBadRequest, msg, importPage{New: echo})
 			return

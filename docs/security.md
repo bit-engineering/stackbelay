@@ -67,6 +67,16 @@ attackers reaching the UI, a leaked database file.
    image rm -- <id>` or `docker container rm -- <id>` per validated id,
    without `--force`; never `prune`, never volumes. Container logs are not
    redacted, so viewing them is a separate per-stack right (`can_logs`).
+   **Mount inheritance (issue #58):** workers inherit the manager's own
+   mounts at the same path and mode — the worker already mounts the Docker
+   socket (root-equivalent), so this grants no new privilege. The filters
+   keep the existing rules true: the data directory and the mount of
+   `STACKBELAY_SECRET_KEY_FILE` are never inherited (rule 4: the key never
+   reaches workers), anonymous volumes are skipped, and collisions with
+   the standard worker mounts are skipped with a warning. SFTP host-key
+   verification is strict: the admin provides `known_hosts` via this same
+   mechanism (populated once, e.g. `ssh-keyscan`); ssh fails closed when
+   it is empty, and only key-based auth is used.
    Everything that changes a stack runs in a worker job, also stopping,
    starting and restarting it (own right `can_operate`; these jobs get no
    repository credentials). The manager's own stack cannot be stopped from

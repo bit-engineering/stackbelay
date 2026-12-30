@@ -81,6 +81,19 @@ All notable changes to StackBelay. The format is based on
 
 ### Added
 
+- **SFTP and local repositories** (#58): workers inherit the manager's own
+  mounts at the same path and with the same read-only flag, so SSH keys,
+  `known_hosts` and local repository directories are mounted into the
+  manager once and reach every worker. Not inherited: anonymous volumes,
+  the data directory, the mount of `STACKBELAY_SECRET_KEY_FILE` (workers
+  never receive the key), and mounts colliding with the standard worker
+  mounts (skipped, logged as a warning). SFTP uses strict host-key
+  verification (admin-provided `known_hosts`, key-based auth only); the
+  image now ships `openssh-client` explicitly. A local repository path
+  must lie inside a mounted directory — the repository form refuses paths
+  elsewhere (a local repository in a worker container's own filesystem
+  would be lost with it).
+
 - **Ephemeral rollback methods for change jobs** (#76): updates and
   compose applies no longer depend on the restic repository alone. Every
   stack has a rollback-method list (default `restic,reflink,tar`) — the

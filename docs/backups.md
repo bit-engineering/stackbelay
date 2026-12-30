@@ -54,10 +54,28 @@ to every stack using it from its next job on.
 |---|---|---|
 | REST server | `rest:https://backup.example.com/user/repo` | user and password in separate fields, never in the URL |
 | S3 | `s3:https://s3.example.com/bucket/path` | access key id, secret key, region |
+| SFTP | `sftp:user@backup.example.com:/path` | SSH key and `known_hosts` via mounts (below) |
+| Local | `/mnt/backup/repo` — inside a mounted directory | none |
 | Other | any restic location (e.g. `b2:`, `azure:`, `gs:`) | restic's environment variables for that backend |
 
-SFTP and local paths are not supported: the worker containers have no SSH
-keys and no mounts for them.
+**SFTP and local paths (issue #58).** Workers inherit the manager's mounts
+(see [Configuration](configuration.md#mounts)), so manager and workers see
+the same paths:
+
+- **SFTP**: mount a dedicated SSH key and a `known_hosts` file into the
+  manager (read-only, e.g. at `/root/.ssh`); every worker inherits them at
+  the same path. Host-key verification is **strict**: populate
+  `known_hosts` once (e.g. `ssh-keyscan backup.example.com >> known_hosts`)
+  — with an empty or missing file ssh fails closed. Key-based auth only
+  (no password auth), and use a key dedicated to the backup target. The
+  image ships an SSH client (`openssh-client`).
+- **Local**: mount the repository directory (external disk, NFS share)
+  into the manager at an absolute path. The repository location must lie
+  inside a mounted directory — the form refuses paths elsewhere, because a
+  local repository in a worker container's own filesystem would be lost
+  with it. A same-disk repository protects against bad updates, not disk
+  failure: it complements off-site repositories, never replaces them (see
+  [Hardening](hardening.md#append-only-repositories)).
 
 Passwords and secret keys are stored encrypted and never sent back to the
 browser; an empty field keeps the stored value.

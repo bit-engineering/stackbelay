@@ -87,7 +87,11 @@ func newEnvWith(t *testing.T, tls, secureCookies bool, configure func(*Server)) 
 		// issue #78: test instances report no reflink support unless a test
 		// opts in, so results do not depend on the host filesystem.
 		ReflinkOK: func(string) bool { return false },
-		Limiter:   &auth.LoginLimiter{Now: e.clock}, Now: e.clock, Snapshots: e.snaps,
+		// issue #58: test instances treat every absolute path as mounted
+		// (like a host-binary manager); the local-path validation tests
+		// opt into restrictive roots via newEnvWith.
+		RepoLocalRoots: []string{"/"},
+		Limiter:        &auth.LoginLimiter{Now: e.clock}, Now: e.clock, Snapshots: e.snaps,
 		Jobs: e.queue, JobsDir: t.TempDir(), Location: time.UTC,
 	}
 	e.server = s

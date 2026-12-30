@@ -63,6 +63,8 @@ schedules.
 |---|---|
 | rest-server with `--append-only` | snapshots cannot be deleted or changed by clients (recommended) |
 | S3 with versioning and Object Lock | deleted or overwritten objects can be recovered within the lock period; the protection depends on the bucket configuration |
+| SFTP | none beyond the target's own protections: whoever controls the host controls its backups; use a dedicated key and strict `known_hosts` (see [Backups](backups.md#repositories)) |
+| local path | none: a same-disk repository protects against bad updates, not disk failure or ransomware — it complements off-site repositories, never replaces them |
 | any repository the client can write and delete in | none: whoever controls the host controls its backups |
 
 ## TLS and network

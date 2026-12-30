@@ -92,6 +92,15 @@ Worker (started by the manager):
 - `/var/run/docker.sock`, `/job` (its job directory), a shared restic cache
   volume, and read-only the manager's `/root/.docker` (or its
   `config.json`) if the manager has one, for private registries.
+- **The manager's own mounts, inherited** (issue #58): every other bind
+  mount and named volume of the manager container is passed through at the
+  same target path and with the same read-only flag — SFTP keys,
+  `known_hosts` and local repository directories are mounted into the
+  manager once and reach the workers by inheritance. Not inherited:
+  anonymous volumes, the data directory, the mount of
+  `STACKBELAY_SECRET_KEY_FILE` (workers never receive the key), and mounts
+  colliding with the standard worker mounts above (skipped, logged as a
+  warning). A host-binary manager has no container mounts to inherit.
 - Runs as root (ownership and permissions on backup and restore). Files it
   writes into the job directory get the directory's owner.
 

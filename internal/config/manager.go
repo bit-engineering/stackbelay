@@ -94,6 +94,10 @@ type Manager struct {
 	// Nil if neither is set: the manager then uses SecretKeyPath, see
 	// secrets.LoadOrCreateKeyFile.
 	SecretKey []byte
+	// SecretKeyFile is the path from STACKBELAY_SECRET_KEY_FILE ("" if
+	// unset). The worker template never inherits the mount holding it, so
+	// workers never receive the key (issue #58).
+	SecretKeyFile string
 }
 
 // SecretKeyPath is the key file used when no key source is configured.
@@ -244,6 +248,7 @@ func LoadManager(getenv func(string) string, readFile func(string) ([]byte, erro
 			errs = append(errs, fmt.Errorf("secret key: %w", err))
 		}
 		c.SecretKey = k
+		c.SecretKeyFile = keyFile
 	}
 
 	return c, errors.Join(errs...)

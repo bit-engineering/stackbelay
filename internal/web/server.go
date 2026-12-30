@@ -61,6 +61,12 @@ type Server struct {
 	// StacksRoot is STACKS_ROOT; stack directories are looked up there by
 	// discovery (stacks.Lookup), never taken from the URL.
 	StacksRoot string
+	// RepoLocalRoots are the path prefixes a local-backend repository
+	// location must lie under (issue #58): the directories the workers
+	// see (stacks root + inherited mount targets). A local repository
+	// anywhere else would live in a worker container's own filesystem and
+	// be lost with it. Nil rejects local paths.
+	RepoLocalRoots []string
 	// Containers lists a stack's containers for the Status tab. If nil, the
 	// tab says that the list is unavailable.
 	Containers ContainerLister

@@ -566,3 +566,60 @@ func TestInitRepository(t *testing.T) {
 func initEnabled(body string) bool {
 	return strings.Contains(body, `<button type="submit">Initialize repository</button>`)
 }
+
+// TestRepositoryLocalPaths covers the local-backend validation of issue
+// #58: a local repository path must lie inside a directory mounted into
+// the manager (workers inherit its mounts), backend URLs are unaffected.
+func TestRepositoryLocalPaths(t *testing.T) {
+	e := newEnvWith(t, false, false, func(s *Server) { s.RepoLocalRoots = []string{"/srv/restic", "/mnt/backup"} })
+	e.loginAdmin()
+	token := e.csrf("/admin/repositories")
+	create := func(location string) response {
+		return e.post("/admin/repositories", url.Values{"csrf_token": {token}, "name": {"r" + strconv.Itoa(len(location))},
+			"type": {"other"}, "location": {location}, "password": {"pw"}})
+	}
+
+	// Inside a mounted root: saved (the refresh fails, saved anyway).
+	r := create("/srv/restic/stacks")
+	expect(t, r, http.StatusOK, "")
+	if !strings.Contains(r.body, "Repository saved.") {
+		t.Fatalf("inside root not saved:\n%s", r.body)
+	}
+	// The local: prefix works too.
+	r = create("local:/mnt/backup/stacks")
+	expect(t, r, http.StatusOK, "")
+	// A backend URL is not a local path: no mount needed (keys arrive by
+	// mount inheritance, issue #58).
+	r = create("sftp:backup@nas.example:/srv/restic/stacks")
+	expect(t, r, http.StatusOK, "")
+
+	// Outside every root: refused, naming the roots.
+	r = create("/etc/restic")
+	expect(t, r, http.StatusBadRequest, "")
+	if !strings.Contains(r.body, "Mounted roots: /srv/restic, /mnt/backup") {
+		t.Fatalf("no roots named:\n%s", r.body)
+	}
+	// A root itself is inside; a sibling with a common prefix is not.
+	r = create("/srv/restic")
+	expect(t, r, http.StatusOK, "")
+	r = create("/srv/restic-other/x")
+	expect(t, r, http.StatusBadRequest, "")
+	// Relative paths are refused (they would resolve in the container's
+	// own filesystem).
+	r = create("restic/stacks")
+	expect(t, r, http.StatusBadRequest, "")
+	if !strings.Contains(r.body, "must be absolute") {
+		t.Fatalf("relative path not refused:\n%s", r.body)
+	}
+
+	// No roots configured: local paths are not available at all.
+	e2 := newEnvWith(t, false, false, func(s *Server) { s.RepoLocalRoots = nil })
+	e2.loginAdmin()
+	token2 := e2.csrf("/admin/repositories")
+	r = e2.post("/admin/repositories", url.Values{"csrf_token": {token2}, "name": {"r"}, "type": {"other"},
+		"location": {"/srv/restic/stacks"}, "password": {"pw"}})
+	expect(t, r, http.StatusBadRequest, "")
+	if !strings.Contains(r.body, "not available") {
+		t.Fatalf("nil roots not refused:\n%s", r.body)
+	}
+}

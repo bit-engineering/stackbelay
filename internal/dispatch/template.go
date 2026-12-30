@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -69,6 +70,18 @@ type Template struct {
 	// names of the same compose project (issue #72). Empty when the
 	// manager runs as a host binary: workers stay on the default bridge.
 	Networks []string
+	// Inherited are the manager's own mounts passed through to every
+	// worker at the same target path and with the same read-only flag
+	// (issue #58): SFTP keys/known_hosts and local repository directories
+	// are mounted into the manager once and reach the workers by
+	// inheritance. Filtered in NewTemplate: no anonymous volumes, never
+	// the data directory, never the mount of STACKBELAY_SECRET_KEY_FILE,
+	// no collisions with the standard worker mounts.
+	Inherited []docker.Mount
+	// InheritCollisions lists the manager mounts NOT inherited because
+	// their target collides with a standard worker mount; the dispatcher
+	// logs them loudly (never a silent override).
+	InheritCollisions []string
 	// OwnStack is the name of the stack the manager itself belongs to (its
 	// compose project directory is a stack directory under STACKS_ROOT),
 	// or "" if it is not one of the stacks.
@@ -123,6 +136,7 @@ func (t Template) Spec(jobID string, repo restic.Repo) (docker.ContainerSpec, er
 	if t.DockerConfig != nil {
 		mounts = append(mounts, *t.DockerConfig)
 	}
+	mounts = append(mounts, t.Inherited...)
 	return docker.ContainerSpec{
 		Name:   ContainerName(jobID),
 		Image:  t.Image,
@@ -151,13 +165,32 @@ func (t Template) JobsDirInStack(stack string) string {
 	return rel
 }
 
+// RepoLocalRoots returns the path prefixes a local (restic "local
+// backend") repository location must lie under (issue #58): the stacks
+// root and the targets of the inherited mounts — the directories the
+// workers actually see. A local repository anywhere else would live in a
+// worker container's own filesystem and be lost with it.
+func (t Template) RepoLocalRoots() []string {
+	roots := []string{t.StacksRoot}
+	for _, m := range t.Inherited {
+		roots = append(roots, m.Target)
+	}
+	return roots
+}
+
 // TemplateConfig is what NewTemplate needs from the manager configuration.
 type TemplateConfig struct {
 	WorkerImage string // empty: the manager's own image
 	StacksRoot  string
 	JobsDir     string // the jobs directory as the manager sees it
-	Hostname    string
-	LogLevel    string
+	// DataDir is the manager's data directory (STACKBELAY_DATA_DIR); its
+	// mount is never inherited by workers (issue #58).
+	DataDir string
+	// SecretKeyFile is STACKBELAY_SECRET_KEY_FILE ("" if unset); the mount
+	// holding it is never inherited by workers (issue #58).
+	SecretKeyFile string
+	Hostname      string
+	LogLevel      string
 	// JobTimeout, DowntimeTimeout, LockWait: see Template.
 	JobTimeout, DowntimeTimeout time.Duration
 	LockWait                    string
@@ -207,6 +240,7 @@ func NewTemplate(cfg TemplateConfig, self *docker.SelfInfo) (Template, error) {
 	case "volume":
 		t.Jobs = docker.Mount{Type: "volume", Source: m.Source, SubPath: path.Join(m.SubPath, rel)}
 	}
+	t.Inherited, t.InheritCollisions = inheritedMounts(self.Mounts, cfg, t)
 	return t, nil
 }
 
@@ -263,4 +297,77 @@ func mountFor(mounts []docker.Mount, p string) (docker.Mount, string, bool) {
 		bestRel = ""
 	}
 	return best, bestRel, found
+}
+
+// anonymousVolumeName matches the generated names of anonymous volumes
+// (64 hex characters); named volumes carry an admin-chosen name.
+var anonymousVolumeName = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// sameMount reports whether two mounts are the same (same type, source,
+// target and subpath).
+func sameMount(a, b docker.Mount) bool {
+	return a.Type == b.Type && a.Source == b.Source && a.Target == b.Target && a.SubPath == b.SubPath
+}
+
+// pathsOverlap reports whether two absolute paths are equal or one lies
+// inside the other (path-boundary aware).
+func pathsOverlap(a, b string) bool {
+	a, b = path.Clean(a), path.Clean(b)
+	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}
+
+// inheritedMounts selects the manager's own mounts that every worker
+// inherits at the same target path and with the same read-only flag
+// (issue #58): SFTP keys/known_hosts and local repository directories are
+// mounted into the manager once and reach the workers by inheritance.
+// Filters, per the issue decisions:
+//   - anonymous volumes are skipped (binds and named volumes are what the
+//     use cases need);
+//   - the mount of the data directory is never inherited (it holds the
+//     database and the default secret key; workers get /job only);
+//   - the mount holding STACKBELAY_SECRET_KEY_FILE is never inherited
+//     (workers never receive the key);
+//   - mounts already represented in the standard worker mounts (stacks
+//     root, docker socket, docker config) are skipped silently;
+//   - any other overlap with a standard worker mount target is skipped
+//     and reported in collisions (logged loudly, never a silent override).
+//
+// Mount modes are propagated as-is (read-only stays read-only).
+func inheritedMounts(mounts []docker.Mount, cfg TemplateConfig, t Template) (inherited []docker.Mount, collisions []string) {
+	standard := []string{t.StacksRoot, WorkerJobDir, dockerSocket, workerCacheDir, dockerConfigDir, dockerConfigFile}
+	dataMount, _, hasData := mountFor(mounts, cfg.DataDir)
+	var keyMount docker.Mount
+	hasKey := false
+	if cfg.SecretKeyFile != "" {
+		keyMount, _, hasKey = mountFor(mounts, cfg.SecretKeyFile)
+	}
+	for _, m := range mounts {
+		if m.Type == "volume" && anonymousVolumeName.MatchString(m.Source) {
+			continue // anonymous volume
+		}
+		if hasData && sameMount(m, dataMount) {
+			continue // the data directory: never inherited
+		}
+		if hasKey && sameMount(m, keyMount) {
+			continue // the secret key file's mount: never inherited
+		}
+		if m.Target == t.StacksRoot || m.Target == dockerSocket ||
+			m.Target == dockerConfigDir || m.Target == dockerConfigFile {
+			continue // already represented in the standard worker mounts
+		}
+		collided := false
+		for _, s := range standard {
+			if pathsOverlap(m.Target, s) {
+				collisions = append(collisions, fmt.Sprintf("%s:%s at %s overlaps the standard worker mount at %s",
+					m.Type, m.Source, m.Target, s))
+				collided = true
+				break
+			}
+		}
+		if collided {
+			continue
+		}
+		inherited = append(inherited, m)
+	}
+	return inherited, collisions
 }

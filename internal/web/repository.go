@@ -78,7 +78,7 @@ func (s *Server) renderRepos(w http.ResponseWriter, r *http.Request, form repoFo
 // refreshing its snapshot cache.
 func (s *Server) createRepository(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	in, echo, msg := parseRepoInput(r, nil)
+	in, echo, msg := parseRepoInput(r, nil, s.RepoLocalRoots)
 	if msg != "" {
 		s.renderRepos(w, r, echo, pageView{Status: http.StatusBadRequest, Error: msg})
 		return
@@ -161,7 +161,7 @@ func (s *Server) updateRepository(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	in, echo, msg := parseRepoInput(r, &old)
+	in, echo, msg := parseRepoInput(r, &old, s.RepoLocalRoots)
 	if msg != "" {
 		s.renderRepo(w, r, old.ID, &echo, pageView{Status: http.StatusBadRequest, Error: msg})
 		return

@@ -140,6 +140,9 @@ func run(ctx context.Context, getenv func(string) string, readFile func(string) 
 	if disp != nil {
 		srv.Jobs = disp
 		srv.MaxJobs = cfg.MaxJobs
+		// Local repository paths must lie where the workers see them:
+		// the stacks root and the inherited mount targets (issue #58).
+		srv.RepoLocalRoots = disp.Template.RepoLocalRoots()
 		// The manager's own stack gets no Stop button (nobody could start
 		// it again from the UI).
 		srv.OwnStack = disp.Template.OwnStack
@@ -150,6 +153,7 @@ func run(ctx context.Context, getenv func(string) string, readFile func(string) 
 		srv.Schedules = sched
 	} else {
 		srv.JobsDisabledReason = "Backups and restores are unavailable: " + jobsErr.Error()
+		srv.RepoLocalRoots = []string{cfg.StacksRoot}
 	}
 	handler, err := srv.Handler()
 	if err != nil {
@@ -420,14 +424,18 @@ func newDispatcher(ctx context.Context, cfg config.Manager, st *store.Store, sna
 	}
 	tpl, err := dispatch.NewTemplate(dispatch.TemplateConfig{
 		WorkerImage: cfg.WorkerImage, StacksRoot: cfg.StacksRoot, JobsDir: cfg.JobsDir(),
+		DataDir: cfg.DataDir, SecretKeyFile: cfg.SecretKeyFile,
 		Hostname: cfg.Hostname, LogLevel: cfg.LogLevel.String(), JobTimeout: cfg.JobTimeout,
 		DowntimeTimeout: cfg.DowntimeTimeout, LockWait: cfg.LockWait.String(),
 	}, self)
 	if err != nil {
 		return nil, err
 	}
+	for _, c := range tpl.InheritCollisions {
+		log.Warn("manager mount not inherited by workers (collides with a standard worker mount)", "mount", c)
+	}
 	log.Info("worker template", "image", tpl.Image, "jobs_mount", tpl.Jobs.Type+":"+tpl.Jobs.Source+"/"+tpl.Jobs.SubPath,
-		"docker_socket", tpl.Socket, "max_jobs", cfg.MaxJobs, "max_downtimes", cfg.MaxDowntimes, "job_timeout", cfg.JobTimeout.String(),
+		"docker_socket", tpl.Socket, "inherited_mounts", len(tpl.Inherited), "max_jobs", cfg.MaxJobs, "max_downtimes", cfg.MaxDowntimes, "job_timeout", cfg.JobTimeout.String(),
 		"downtime_timeout", cfg.DowntimeTimeout.String(), "lock_wait", cfg.LockWait.String())
 	return &dispatch.Dispatcher{
 		Store: st, Docker: cli, Template: tpl, JobsDir: cfg.JobsDir(), Snapshots: snaps,

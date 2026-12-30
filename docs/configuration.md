@@ -5,8 +5,8 @@
 - Linux host with Docker Engine and the Compose plugin. Docker Desktop is
   not supported for jobs (see [Architecture](architecture.md#mounts)).
 - All stacks below one directory (`STACKS_ROOT`), one directory per stack.
-- One or more restic repositories: rest-server, S3 or another restic
-  backend except SFTP and local paths (see
+- One or more restic repositories: rest-server, S3, SFTP, local paths
+  inside a mounted directory, or another restic backend (see
   [Backups](backups.md#repositories)).
 - A TLS reverse proxy in front of the web UI. StackBelay speaks plain HTTP
   and refuses logins without TLS.
@@ -26,6 +26,19 @@ optional setting, commented.
 | `STACKS_ROOT`, at the **same path** inside and outside | the workers and `docker compose` must see the stacks where the Docker daemon sees them |
 | `/var/run/docker.sock` | to run compose and start worker containers; equivalent to root on the host |
 | `./data:/data` | database and job logs; inside StackBelay's own stack directory, so it is part of its backups |
+
+**Mount inheritance (issue #58).** Workers inherit the manager's own mounts
+at the same target path and with the same read-only flag — mount SFTP
+keys, `known_hosts` or a local repository directory into the manager once,
+and every worker sees them (see [Backups](backups.md#repositories)). Not
+inherited: anonymous volumes, the data directory, the mount holding
+`STACKBELAY_SECRET_KEY_FILE` (workers never receive the key), and mounts
+colliding with the standard worker mounts (stacks root, `/job`, docker
+socket, restic cache, docker config) — those are skipped and logged as a
+warning, never silently overridden. Mount host paths at the **same
+absolute path** in the manager; a local repository location is that path.
+A host-binary manager (development, e2e) has no container mounts to
+inherit.
 
 ## Environment variables
 

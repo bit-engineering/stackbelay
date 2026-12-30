@@ -3,6 +3,8 @@ package web
 import (
 	"maps"
 	"net/http"
+	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -170,10 +172,12 @@ type repoInput struct {
 // fields of that type and the repository password. Empty secret fields
 // keep the value stored in old (nil for a new repository). A user name
 // and password in a rest: URL are moved into the variables (the location
-// is stored in plain text). On error it returns a message for the user
-// and the form to show again (never a secret value; the location only
-// once it is known to contain no password).
-func parseRepoInput(r *http.Request, old *store.Repository) (repoInput, repoForm, string) {
+// is stored in plain text). localRoots are the path prefixes a local-
+// backend location must lie under (issue #58; nil rejects local paths).
+// On error it returns a message for the user and the form to show again
+// (never a secret value; the location only once it is known to contain no
+// password).
+func parseRepoInput(r *http.Request, old *store.Repository, localRoots []string) (repoInput, repoForm, string) {
 	echo := newRepoForm(old)
 	in := repoInput{name: strings.TrimSpace(r.PostFormValue("name")), env: map[string]string{}}
 	echo.Name = in.name
@@ -270,7 +274,52 @@ func parseRepoInput(r *http.Request, old *store.Repository) (repoInput, repoForm
 	if err := store.ValidateRepository(in.location, in.password, in.env); err != nil {
 		return fail(err)
 	}
+	if msg := validateLocalRepoPath(in.location, localRoots); msg != "" {
+		return in, echo, msg
+	}
 	return in, echo, ""
+}
+
+// localRepoPath returns the cleaned absolute path of a local-backend
+// repository location ("/mnt/repo" or "local:/mnt/repo"), or "" when the
+// location is a backend URL (sftp:, rest:, s3:, ...).
+func localRepoPath(location string) string {
+	if p, ok := strings.CutPrefix(location, "local:"); ok {
+		location = p
+	}
+	if strings.HasPrefix(location, "/") {
+		return path.Clean(location)
+	}
+	return ""
+}
+
+// validateLocalRepoPath checks a local-backend repository location against
+// the mounted roots (issue #58): a local repository must lie inside a
+// directory mounted into the manager — workers inherit its mounts, so
+// anywhere else would live in a worker container's own filesystem and be
+// lost with it. Returns "" when the location is fine or not local.
+func validateLocalRepoPath(location string, roots []string) string {
+	p := localRepoPath(location)
+	if p == "" {
+		if !strings.Contains(location, ":") {
+			return "Local repository paths must be absolute and lie inside a mounted directory."
+		}
+		return "" // a backend URL (sftp:, rest:, ...)
+	}
+	for _, r := range roots {
+		if r == "" {
+			continue
+		}
+		rel, err := filepath.Rel(path.Clean(r), p)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
+			return ""
+		}
+	}
+	if len(roots) == 0 {
+		return "Local repository paths are not available: no directory is mounted into the manager for workers to inherit."
+	}
+	return "Local repository paths must lie inside a directory mounted into the manager (workers inherit its mounts). Mounted roots: " +
+		strings.Join(roots, ", ") + "."
 }
 
 // savedInfo is the message after saving a repository.
