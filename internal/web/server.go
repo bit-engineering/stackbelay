@@ -28,6 +28,9 @@ type Server struct {
 	// SecureCookies marks cookies Secure and requires HTTPS for login. Only
 	// false with STACKBELAY_ALLOW_INSECURE_HTTP.
 	SecureCookies bool
+	// AllowNoBackup is STACKBELAY_ALLOW_NO_BACKUP: change jobs without a
+	// rollback method are only queued with it (issue #77).
+	AllowNoBackup bool
 	Limiter       *auth.LoginLimiter
 	// Snapshots refreshes snapshot caches (read-only restic). If nil,
 	// refreshing is reported as unavailable.

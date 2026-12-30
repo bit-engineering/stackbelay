@@ -147,7 +147,8 @@ func (e *env) now() time.Time {
 func (e *env) newDispatcher() *Dispatcher {
 	return &Dispatcher{
 		Store: e.st, Docker: e.docker, JobsDir: e.jobsDir, Snapshots: e.refresh, MaxRunning: 2, Now: e.now,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		AllowNoBackup: true, // issue #77: test instances allow the no-repo flow; the gate test opts out
 		Template: Template{Image: "stackbelay:test", StacksRoot: "/home/docker", Socket: "/var/run/docker.sock",
 			Hostname: "host-a", Jobs: docker.Mount{Type: "bind", Source: "/srv/stackbelay/data/jobs"}},
 	}
@@ -607,6 +608,19 @@ func TestUpdateRepositoryHandling(t *testing.T) {
 	if got := e.job(confirmed.ID); got.State != jobs.StateSucceeded || !slices.Equal(got.Result.ImagesChanged, []string{"app"}) ||
 		len(got.Result.ReplacedImages) != 1 {
 		t.Fatalf("successful update: %+v", got)
+	}
+}
+
+// Issue #77: without STACKBELAY_ALLOW_NO_BACKUP a change job queued
+// without backup fails at start, even when confirmed at queue time.
+func TestUpdateNoBackupGate(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.d.AllowNoBackup = false
+	j := e.submit("norepo", jobs.TypeUpdate, store.JobOptions{NoBackup: true})
+	e.d.Step(ctx)
+	if got := e.job(j.ID); got.State != jobs.StateFailed || !strings.Contains(got.Error, "STACKBELAY_ALLOW_NO_BACKUP") {
+		t.Fatalf("gated update without backup: %+v", got)
 	}
 }
 

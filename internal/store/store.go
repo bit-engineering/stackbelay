@@ -181,6 +181,10 @@ func (s *Store) inTx(ctx context.Context, fn func(*sql.Tx) error) error {
 // ErrNotFound is returned when a requested row does not exist.
 var ErrNotFound = errors.New("not found")
 
+// ErrNoRollbackMethod gates change jobs without a rollback method
+// (issue #77): they fail unless STACKBELAY_ALLOW_NO_BACKUP is set.
+var ErrNoRollbackMethod = errors.New("no rollback method available: this stack has no repository — configure one in the stack's settings, or set STACKBELAY_ALLOW_NO_BACKUP to allow changes without backup and rollback")
+
 func formatTime(t time.Time) string { return t.UTC().Format(timeFormat) }
 
 func parseTime(s string) (time.Time, error) {

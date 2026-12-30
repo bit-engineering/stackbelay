@@ -308,6 +308,12 @@ func (s *Server) applyCompose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !page.HasRepo && !s.AllowNoBackup {
+		page.Problem = store.ErrNoRollbackMethod.Error()
+		s.renderCompose(w, r, http.StatusBadRequest, page)
+		return
+	}
+
 	// One job for all changed files: it checks every base checksum, writes
 	// every file, and starts the stack once (backup and rollback cover the
 	// whole stack directory, .env included).

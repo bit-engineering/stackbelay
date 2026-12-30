@@ -55,6 +55,9 @@ type Dispatcher struct {
 	// LogRetention: the job directories of jobs that finished longer ago
 	// are deleted (issue #16); 0 keeps them forever.
 	LogRetention time.Duration
+	// AllowNoBackup is STACKBELAY_ALLOW_NO_BACKUP (issue #77): a change job
+	// queued without backup fails at start without it.
+	AllowNoBackup bool
 	// PollInterval is how often running jobs are checked; default 2s.
 	PollInterval time.Duration
 	// Now returns the current time; defaults to time.Now.
@@ -400,6 +403,10 @@ func (d *Dispatcher) start(ctx context.Context, j store.Job) {
 		case err == nil:
 			resticRepo = repo.Restic()
 		case errors.Is(err, store.ErrNotFound) && changes && j.Options.NoBackup:
+			if !d.AllowNoBackup {
+				fail("starting job", store.ErrNoRollbackMethod)
+				return
+			}
 			noBackup = true
 			log.Warn("changing the stack without backup: it has no repository (confirmed when the job was queued)")
 		case errors.Is(err, store.ErrNotFound):

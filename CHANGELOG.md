@@ -10,6 +10,12 @@ All notable changes to StackBelay. The format is based on
 
 ### Breaking
 
+- **Changes without a rollback point are gated** (#77): updating or applying
+  compose changes on a stack without a repository now fails unless
+  `STACKBELAY_ALLOW_NO_BACKUP` is set. **Action required:** if you change
+  stacks without a repository, set `STACKBELAY_ALLOW_NO_BACKUP=true` in the
+  manager's environment.
+
 - **Image path renamed with the GitHub org move** (5dace7d): new images
   are published to `ghcr.io/bit-engineering/stackbelay` instead of
   `ghcr.io/mb512/stackbelay`; the old path receives no new images. The Go

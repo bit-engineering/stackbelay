@@ -104,6 +104,24 @@ func TestUpdateJob(t *testing.T) {
 	}
 }
 
+// Issue #77: without STACKBELAY_ALLOW_NO_BACKUP a stack without repository
+// cannot be updated — the page and the POST name the env var, and no
+// confirmation checkbox is offered.
+func TestUpdateNoBackupGate(t *testing.T) {
+	e, _, _ := setupJobsEnv(t)
+	e.server.AllowNoBackup = false
+	r := e.get("/stacks/db/update") // db has no repository
+	if r.status != http.StatusOK || !strings.Contains(r.body, "STACKBELAY_ALLOW_NO_BACKUP") ||
+		strings.Contains(r.body, `name="confirm_no_backup"`) {
+		t.Fatalf("gated update page: %d\n%s", r.status, r.body)
+	}
+	token := e.csrf("/stacks/db/update")
+	r = e.post("/stacks/db/update", url.Values{"csrf_token": {token}, "confirm_no_backup": {"on"}})
+	if r.status != http.StatusBadRequest || !strings.Contains(r.body, "STACKBELAY_ALLOW_NO_BACKUP") {
+		t.Fatalf("gated update post: %d %s", r.status, r.body)
+	}
+}
+
 type fakeUpdates struct {
 	dirs   []string
 	checks []docker.ImageCheck

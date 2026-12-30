@@ -27,7 +27,8 @@
       <button type="submit"{{if $.Data.Unavailable}} disabled{{end}}>Unpin now</button>
     </form>
     {{- else}}
-    <p class="hint">The stack has no repository: use the update form below (no backup, no rollback).</p>
+    {{- if $.Data.NoBackupMessage}}<p class="warning">{{$.Data.NoBackupMessage}}</p>
+    {{- else}}<p class="hint">The stack has no repository: use the update form below (no backup, no rollback).</p>{{end}}
     {{- end}}
   </div>
   {{- end}}
@@ -39,6 +40,7 @@
 
 <section>
   <h2>Update</h2>
+  {{- if .NoBackupMessage}}<p class="warning">{{.NoBackupMessage}}</p>{{else}}
   <div class="card wide">
     <p>The update recreates the running services with the newest images of their tags:</p>
     <ol>
@@ -80,6 +82,7 @@
     <div><button type="submit"{{if .Unavailable}} disabled{{end}}>Update now</button></div>
     {{- with .Unavailable}}<p class="hint">{{.}}</p>{{end}}
   </form>
+  {{- end}}
 </section>
 {{- end}}
 {{end}}

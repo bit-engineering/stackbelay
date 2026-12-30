@@ -27,6 +27,10 @@ type Manager struct {
 	// AllowInsecureHTTP permits login over plain HTTP (no reverse proxy
 	// with TLS in front). STACKBELAY_ALLOW_INSECURE_HTTP, default false.
 	AllowInsecureHTTP bool
+	// AllowNoBackup permits change jobs (update, compose apply) without a
+	// rollback method (no repository). STACKBELAY_ALLOW_NO_BACKUP, default
+	// false: without it such jobs fail (issue #77).
+	AllowNoBackup bool
 	// ProxyTrustedIPs are CIDR ranges whose PROXY protocol headers are
 	// trusted (STACKBELAY_PROXY_TRUSTED_IPS, comma-separated, issue #62).
 	// Empty: PROXY headers are ignored (connections use their direct
@@ -196,6 +200,13 @@ func LoadManager(getenv func(string) string, readFile func(string) ([]byte, erro
 			errs = append(errs, fmt.Errorf("STACKBELAY_ALLOW_INSECURE_HTTP: %w", err))
 		}
 		c.AllowInsecureHTTP = b
+	}
+	if v := getenv("STACKBELAY_ALLOW_NO_BACKUP"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("STACKBELAY_ALLOW_NO_BACKUP: %w", err))
+		}
+		c.AllowNoBackup = b
 	}
 	if v := getenv("STACKBELAY_PROXY_TRUSTED_IPS"); v != "" {
 		c.ProxyTrustedIPs, errs = parseTrustedIPs(v, errs)

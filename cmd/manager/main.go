@@ -96,6 +96,7 @@ func run(ctx context.Context, getenv func(string) string, readFile func(string) 
 	}
 	srv := &web.Server{
 		Store: st, Logger: log, SessionTTL: cfg.SessionTTL, SecureCookies: !cfg.AllowInsecureHTTP,
+		AllowNoBackup: cfg.AllowNoBackup,
 		// The manager runs only read-only restic commands itself, plus
 		// "restic init" on an explicit admin action.
 		Snapshots: snapCache,
@@ -431,6 +432,7 @@ func newDispatcher(ctx context.Context, cfg config.Manager, st *store.Store, sna
 	return &dispatch.Dispatcher{
 		Store: st, Docker: cli, Template: tpl, JobsDir: cfg.JobsDir(), Snapshots: snaps,
 		Logger: log, MaxRunning: cfg.MaxJobs, MaxDowntimes: cfg.MaxDowntimes, CleanupImageMinAge: cfg.CleanupImageMinAge,
-		LogRetention: cfg.JobLogRetention,
+		LogRetention:  cfg.JobLogRetention,
+		AllowNoBackup: cfg.AllowNoBackup,
 	}, nil
 }

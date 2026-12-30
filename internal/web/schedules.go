@@ -112,6 +112,10 @@ func (s *Server) createSchedule(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !hasRepo {
+			if !s.AllowNoBackup {
+				fail(store.ErrNoRollbackMethod.Error())
+				return
+			}
 			// Like a manual update: without repository only after the
 			// explicit confirmation, and then without snapshots and
 			// rollback.

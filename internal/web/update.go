@@ -98,6 +98,9 @@ type updatePage struct {
 	Stack   store.Stack
 	CSRF    string
 	HasRepo bool
+	// NoBackupMessage is the gate message (issue #77) when the stack has no
+	// repository and STACKBELAY_ALLOW_NO_BACKUP is unset; empty otherwise.
+	NoBackupMessage string
 	// Unavailable says why jobs cannot be started right now.
 	Unavailable string
 	// Problem is a form error to show above the form.
@@ -118,13 +121,17 @@ func (s *Server) loadUpdatePage(w http.ResponseWriter, r *http.Request) (updateP
 		s.internalError(w, r, "loading repository", err)
 		return updatePage{}, st, false
 	}
-	return updatePage{
+	page := updatePage{
 		Stack:       st,
 		CSRF:        authFrom(r.Context()).Session.CSRFToken,
 		HasRepo:     hasRepo,
 		Unavailable: s.jobsUnavailable(),
 		Check:       s.updateResults.get(st.ID),
-	}, st, true
+	}
+	if !hasRepo && !s.AllowNoBackup {
+		page.NoBackupMessage = store.ErrNoRollbackMethod.Error()
+	}
+	return page, st, true
 }
 
 func (s *Server) renderUpdate(w http.ResponseWriter, r *http.Request, status int, page updatePage) {
@@ -210,6 +217,11 @@ func (s *Server) startUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	var opts store.JobOptions
 	if !page.HasRepo {
+		if !s.AllowNoBackup {
+			page.Problem = store.ErrNoRollbackMethod.Error()
+			s.renderUpdate(w, r, http.StatusBadRequest, page)
+			return
+		}
 		if r.PostFormValue("confirm_no_backup") != "on" {
 			page.Problem = "Confirm that the stack is updated without backup and without rollback."
 			s.renderUpdate(w, r, http.StatusBadRequest, page)

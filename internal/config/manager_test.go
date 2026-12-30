@@ -57,6 +57,7 @@ func TestLoadManagerKeyFile(t *testing.T) {
 		"STACKBELAY_SECRET_KEY_FILE":       "/run/secrets/key",
 		"STACKBELAY_DATA_DIR":              "/srv/sv/",
 		"STACKBELAY_ALLOW_INSECURE_HTTP":   "true",
+		"STACKBELAY_ALLOW_NO_BACKUP":       "true",
 		"STACKBELAY_SESSION_TTL":           "30m",
 		"STACKBELAY_MAX_JOBS":              "5",
 		"STACKBELAY_ENABLE_SHELL":          "true",
@@ -73,7 +74,7 @@ func TestLoadManagerKeyFile(t *testing.T) {
 	if c.TimeZone == nil || c.TimeZone.String() != "Europe/Berlin" {
 		t.Fatalf("time zone %v", c.TimeZone)
 	}
-	if len(c.SecretKey) != 32 || c.DataDir != "/srv/sv" || !c.AllowInsecureHTTP || c.SessionTTL != 30*time.Minute || c.MaxJobs != 5 || !c.EnableShell ||
+	if len(c.SecretKey) != 32 || c.DataDir != "/srv/sv" || !c.AllowInsecureHTTP || !c.AllowNoBackup || c.SessionTTL != 30*time.Minute || c.MaxJobs != 5 || !c.EnableShell ||
 		c.CleanupImageMinAge != 48*time.Hour || c.JobTimeout != 72*time.Hour || c.MaxDowntimes != 2 ||
 		c.DowntimeTimeout != 30*time.Minute || c.LockWait != 45*time.Minute {
 		t.Fatalf("unexpected config %+v", c)
@@ -92,6 +93,7 @@ func TestLoadManagerErrors(t *testing.T) {
 		{"missing key file", map[string]string{"STACKBELAY_SECRET_KEY_FILE": "/nope"}, []string{"STACKBELAY_SECRET_KEY_FILE"}},
 		{"relative data dir", map[string]string{"STACKBELAY_DATA_DIR": "data"}, []string{"STACKBELAY_DATA_DIR must be an absolute path"}},
 		{"bad bool", map[string]string{"STACKBELAY_ALLOW_INSECURE_HTTP": "maybe"}, []string{"STACKBELAY_ALLOW_INSECURE_HTTP"}},
+		{"bad allow no backup", map[string]string{"STACKBELAY_ALLOW_NO_BACKUP": "maybe"}, []string{"STACKBELAY_ALLOW_NO_BACKUP"}},
 		{"bad ttl", map[string]string{"STACKBELAY_SESSION_TTL": "5s"}, []string{"STACKBELAY_SESSION_TTL"}},
 		{"bad max jobs", map[string]string{"STACKBELAY_MAX_JOBS": "0"}, []string{"STACKBELAY_MAX_JOBS"}},
 		{"short log retention", map[string]string{"STACKBELAY_JOB_LOG_RETENTION": "1h"}, []string{"STACKBELAY_JOB_LOG_RETENTION"}},

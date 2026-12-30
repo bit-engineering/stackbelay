@@ -29,7 +29,9 @@ A stack with a repository is **only updated with a backup**: if the
 repository is unreachable, the update fails before anything changes.
 
 A stack without a repository can still be updated after the explicit
-confirmation "no backup and no rollback". If the new version fails, the
+confirmation "no backup and no rollback" — but only with
+`STACKBELAY_ALLOW_NO_BACKUP` set (issue #77); without it the update fails
+before anything changes. If the new version fails, the
 stack stays as it is: starting the old images could be wrong after the
 new version migrated its data.
 
@@ -39,7 +41,8 @@ Locally built images are not rebuilt.
 
 Update schedules are set on the stack's Settings tab, next to the backup
 schedules. Without a repository, the confirmation "no backup and no
-rollback" is given when the schedule is created.
+rollback" is given when the schedule is created (and requires
+`STACKBELAY_ALLOW_NO_BACKUP`, issue #77).
 
 ## Private registries
 
