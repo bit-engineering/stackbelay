@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/bit-engineering/stackbelay/internal/jobs"
+	"github.com/bit-engineering/stackbelay/internal/snapshot"
 )
 
 // Stack is a stack record. Names come from discovery (internal/stacks) or,
@@ -30,6 +32,10 @@ type Stack struct {
 	Backup      BackupIntent
 	Run         RunIntent
 	StandbyNote string
+	// RollbackMethods is the ordered rollback-method list (issue #76),
+	// comma-separated as stored; Methods parses it. At job start the first
+	// available method wins.
+	RollbackMethods string
 	// Removed: an admin removed the stack ("Remove stack", ForgetStack), or
 	// it vanished without ever being set up here (issue #54). See
 	// stackRemoved. Such a stack is left out of all stack lists and its
@@ -87,11 +93,11 @@ const stackRemoved = `(s.present = 0 AND s.repository_id IS NULL
 // stackColumns are the columns of a Stack, in the order of scanStack's
 // arguments (table alias s).
 const stackColumns = `s.id, s.name, s.present, s.seen_present, s.source_host, s.backup_intent, s.run_intent, s.standby_note, ` +
-	stackRemoved
+	`s.rollback_methods, ` + stackRemoved
 
 // stackFields returns the scan targets of stackColumns.
 func stackFields(st *Stack) []any {
-	return []any{&st.ID, &st.Name, &st.Present, &st.SeenPresent, &st.SourceHost, &st.Backup, &st.Run, &st.StandbyNote, &st.Removed}
+	return []any{&st.ID, &st.Name, &st.Present, &st.SeenPresent, &st.SourceHost, &st.Backup, &st.Run, &st.StandbyNote, &st.RollbackMethods, &st.Removed}
 }
 
 // SyncStacks mirrors the result of a discovery run: discovered names are
@@ -283,7 +289,7 @@ func (s *Store) ForgetStack(ctx context.Context, id int64) error {
 		for _, q := range []string{
 			`DELETE FROM permissions WHERE stack_id = ?`,
 			`DELETE FROM schedules WHERE stack_id = ?`,
-			`UPDATE stacks SET repository_id = NULL, source_host = '', backup_intent = 'required', run_intent = 'always', standby_note = '' WHERE id = ?`,
+			`UPDATE stacks SET repository_id = NULL, source_host = '', backup_intent = 'required', run_intent = 'always', standby_note = '', rollback_methods = 'restic,none' WHERE id = ?`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, id); err != nil {
 				return err
@@ -346,6 +352,64 @@ func (s *Store) SetStackIntent(ctx context.Context, id int64, backup BackupInten
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE stacks SET backup_intent = ?, run_intent = ?, standby_note = ? WHERE id = ?`,
 		backup, run, note, id)
+	if err != nil {
+		return fmt.Errorf("updating stack %d: %w", id, err)
+	}
+	return expectOneRow(res, fmt.Sprintf("stack %d", id))
+}
+
+// DefaultRollbackMethods is the rollback-method list of a new stack
+// (issue #76): restic first (today's behavior with a repository), the
+// confirmed no-backup flow as the last resort. Keep in sync with the
+// DEFAULT of migration 0025 and the ForgetStack reset above.
+const DefaultRollbackMethods = "restic,none"
+
+// Methods parses the stack's stored rollback-method list (issue #76).
+func (st Stack) Methods() []string { return ParseRollbackMethods(st.RollbackMethods) }
+
+// ParseRollbackMethods splits a stored comma-separated rollback-method list.
+func ParseRollbackMethods(csv string) []string {
+	if csv == "" {
+		return nil
+	}
+	return strings.Split(csv, ",")
+}
+
+// FormatRollbackMethods joins a rollback-method list for storage.
+func FormatRollbackMethods(methods []string) string { return strings.Join(methods, ",") }
+
+// ValidRollbackMethods checks a rollback-method list (issue #76): at least
+// one known method (snapshot.MethodRestic, MethodTar, MethodNone), no
+// duplicates. Order is preserved and meaningful.
+func ValidRollbackMethods(methods []string) error {
+	if len(methods) == 0 {
+		return errors.New("at least one rollback method is required")
+	}
+	seen := make(map[string]bool, len(methods))
+	for _, m := range methods {
+		switch m {
+		case snapshot.MethodRestic, snapshot.MethodTar, snapshot.MethodNone:
+		default:
+			return fmt.Errorf("unknown rollback method %q", m)
+		}
+		if seen[m] {
+			return fmt.Errorf("duplicate rollback method %q", m)
+		}
+		seen[m] = true
+	}
+	return nil
+}
+
+// SetRollbackMethods stores the stack's ordered rollback-method list
+// (issue #76). Availability of the methods is decided at job start, not
+// here; "none" additionally requires the issue #77 gate and the explicit
+// no-backup confirmation when the job runs.
+func (s *Store) SetRollbackMethods(ctx context.Context, id int64, methods []string) error {
+	if err := ValidRollbackMethods(methods); err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE stacks SET rollback_methods = ? WHERE id = ?`,
+		FormatRollbackMethods(methods), id)
 	if err != nil {
 		return fmt.Errorf("updating stack %d: %w", id, err)
 	}

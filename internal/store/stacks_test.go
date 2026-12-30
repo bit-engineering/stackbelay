@@ -50,6 +50,55 @@ func TestSyncStacks(t *testing.T) {
 	}
 }
 
+func TestRollbackMethods(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	if err := s.SyncStacks(ctx, []string{"web"}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := s.StackByName(ctx, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The default keeps today's behavior (issue #76).
+	if st.RollbackMethods != DefaultRollbackMethods || !reflect.DeepEqual(st.Methods(), []string{"restic", "none"}) {
+		t.Fatalf("default rollback methods: %+v", st)
+	}
+
+	// A custom list is stored, read back, and kept across a re-sync.
+	if err := s.SetRollbackMethods(ctx, st.ID, []string{"tar", "restic"}); err != nil {
+		t.Fatal(err)
+	}
+	st, err = s.StackByName(ctx, "web")
+	if err != nil || !reflect.DeepEqual(st.Methods(), []string{"tar", "restic"}) {
+		t.Fatalf("stored rollback methods: %+v, %v", st, err)
+	}
+	if err := s.SyncStacks(ctx, []string{"web"}); err != nil {
+		t.Fatal(err)
+	}
+	if st, err = s.StackByName(ctx, "web"); err != nil || !reflect.DeepEqual(st.Methods(), []string{"tar", "restic"}) {
+		t.Fatalf("rollback methods lost on re-sync: %+v, %v", st, err)
+	}
+
+	// Invalid lists are rejected.
+	for _, methods := range [][]string{nil, {}, {"bogus"}, {"tar", "tar"}} {
+		if err := s.SetRollbackMethods(ctx, st.ID, methods); err == nil {
+			t.Errorf("SetRollbackMethods(%v) succeeded", methods)
+		}
+	}
+	if err := s.SetRollbackMethods(ctx, 999999, []string{"tar"}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("SetRollbackMethods on unknown stack: %v", err)
+	}
+
+	// Parse/format round trip.
+	if got := ParseRollbackMethods(FormatRollbackMethods([]string{"restic", "tar"})); !reflect.DeepEqual(got, []string{"restic", "tar"}) {
+		t.Errorf("parse/format round trip: %v", got)
+	}
+	if got := ParseRollbackMethods(""); got != nil {
+		t.Errorf("ParseRollbackMethods(\"\") = %v", got)
+	}
+}
+
 func TestStackByName(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()

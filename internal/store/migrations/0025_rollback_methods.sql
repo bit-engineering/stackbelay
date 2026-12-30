@@ -1,0 +1,15 @@
+-- Per-stack rollback-method list (issue #76): the ordered methods a change
+-- job (update, compose apply) tries for its ephemeral rollback point; at
+-- job start the first available method wins.
+--
+-- Comma-separated method names in list order: 'restic' (snapshot of the
+-- configured repository), 'tar' (tar.zst copy inside the stack directory,
+-- engine in internal/snapshot), 'none' (continue without, DANGEROUS:
+-- gated by STACKBELAY_ALLOW_NO_BACKUP, issue #77, and the explicit
+-- no-backup confirmation — reaching 'none' without that confirmation
+-- fails loudly instead of continuing silently).
+--
+-- The default keeps today's behavior: restic first, the confirmed
+-- no-backup flow last. Keep in sync with store.DefaultRollbackMethods and
+-- the ForgetStack reset in stacks.go.
+ALTER TABLE stacks ADD COLUMN rollback_methods TEXT NOT NULL DEFAULT 'restic,none';
