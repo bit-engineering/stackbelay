@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bit-engineering/stackbelay/internal/auth"
+	"github.com/bit-engineering/stackbelay/internal/snapshot"
 	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
@@ -84,7 +85,9 @@ func (d *diskSizes) finish(stackID int64, r diskSize) {
 
 // measureDir sums the sizes of the regular files below dir (apparent size,
 // what a backup reads). Symlinks are not followed; unreadable entries are
-// counted and skipped.
+// counted and skipped. The ephemeral snapshot directory is excluded, like
+// the restic backup excludes it: a snapshot retained after a failed change
+// is not user data and must not inflate the stack size.
 func measureDir(ctx context.Context, dir string) (diskSize, error) {
 	var r diskSize
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error { //nolint:gosec // G703: dir is a stack directory from discovery (stackDir), not from the request
@@ -103,6 +106,9 @@ func measureDir(ctx context.Context, dir string) (diskSize, error) {
 				return fs.SkipDir
 			}
 			return nil
+		}
+		if d.IsDir() && p == filepath.Join(dir, snapshot.DirName) {
+			return fs.SkipDir // the ephemeral snapshot, see above
 		}
 		if !d.Type().IsRegular() {
 			return nil // directories are walked, symlinks and devices not counted

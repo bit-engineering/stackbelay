@@ -5,9 +5,9 @@
 // The snapshot lives inside the stack directory under a hidden name,
 // which guarantees the same filesystem as the stack's files — required
 // by the reflink method (issue #78) — and is invisible to stack discovery
-// (which scans the top level of STACKS_ROOT). When the backup flow is
-// wired up, DirName must be excluded from restic backups and stack size
-// calculations so the snapshot never backs up itself.
+// (which scans the top level of STACKS_ROOT). It is excluded from restic
+// backups and from the stack size calculation, so a retained snapshot
+// never backs up or measures itself.
 package snapshot
 
 import (

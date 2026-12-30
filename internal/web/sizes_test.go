@@ -13,6 +13,7 @@ import (
 
 	"github.com/bit-engineering/stackbelay/internal/jobs"
 	"github.com/bit-engineering/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/snapshot"
 	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
@@ -133,6 +134,10 @@ func TestMeasureDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+	// A retained ephemeral snapshot is excluded, like the restic backup
+	// excludes it: it must not inflate the stack size.
+	write(filepath.Join(snapshot.DirName, "snapshot.tar.zst"), 1<<20)
 
 	r, err := measureDir(context.Background(), dir)
 	if err != nil {
