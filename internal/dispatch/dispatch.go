@@ -56,8 +56,8 @@ type Dispatcher struct {
 	// LogRetention: the job directories of jobs that finished longer ago
 	// are deleted (issue #16); 0 keeps them forever.
 	LogRetention time.Duration
-	// AllowNoBackup is STACKBELAY_ALLOW_NO_BACKUP (issue #77): a change job
-	// queued without backup fails at start without it.
+	// AllowNoBackup is STACKBELAY_ALLOW_NO_BACKUP (issue #77): continue-
+	// without entries are dropped from method chains without it.
 	AllowNoBackup bool
 	// PollInterval is how often running jobs are checked; default 2s.
 	PollInterval time.Duration
@@ -71,43 +71,44 @@ type Dispatcher struct {
 	wakeOnce sync.Once // creates wake exactly once, even from several goroutines (like Lazy<T>)
 }
 
-// selectMethods builds the rollback-method chain for a change job from
-// the stack's list (issue #76): the entries available by configuration, in
-// list order — see store.Stack.SelectMethods. The worker walks the chain
-// at job start and re-checks availability itself (repository reachability
-// for restic); "no repository configured" drops restic here, "unreachable"
-// drops it there — the same case. An empty chain fails the job at start.
-// It also returns the no-backup confirmation, which travels only when the
-// chain contains continue-without (issue #77).
-func (d *Dispatcher) selectMethods(ctx context.Context, j store.Job, hasRepo bool) (methods []string, noBackup bool, err error) {
+// methodPlan is the dispatcher's configuration-level evaluation of a
+// stack's rollback-method list (issue #76): the chain of entries available
+// by configuration (what the worker walks) and the entries unavailable by
+// configuration (what the worker skips, info-logged with their reason).
+type methodPlan struct {
+	chain []string
+	drops []jobs.MethodDrop
+}
+
+// selectMethods evaluates the stack's rollback-method list for a change
+// job (issue #76): the entries available by configuration, in canonical
+// order — see store.Stack.SelectMethods. The worker walks the chain at
+// job start and re-checks availability itself (repository reachability
+// for restic); "no repository configured" drops restic here,
+// "unreachable" drops it there — the same case. An empty chain fails the
+// job at start, naming the dropped entries with their reasons.
+func (d *Dispatcher) selectMethods(ctx context.Context, j store.Job, hasRepo bool) (methodPlan, error) {
 	st, err := d.Store.StackByID(ctx, j.StackID)
 	if err != nil {
-		return nil, false, fmt.Errorf("loading stack: %w", err)
+		return methodPlan{}, fmt.Errorf("loading stack: %w", err)
 	}
 	sel := st.SelectMethods(hasRepo, d.AllowNoBackup)
+	plan := methodPlan{chain: sel.Chain}
 	for _, drop := range sel.Dropped {
-		d.Logger.Warn("rollback method unavailable by configuration: "+drop.Reason,
-			"method", drop.Method, "stack", j.StackName, "job", j.ID)
+		plan.drops = append(plan.drops, jobs.MethodDrop{Method: drop.Method, Reason: drop.Reason})
 	}
-	if len(sel.Chain) == 0 {
-		for _, drop := range sel.Dropped {
-			if drop.Method == snapshot.MethodNone {
-				return nil, false, store.ErrNoRollbackMethod
-			}
+	if len(plan.chain) == 0 {
+		reasons := make([]string, 0, len(plan.drops))
+		for _, drop := range plan.drops {
+			reasons = append(reasons, drop.Method+": "+drop.Reason)
 		}
-		return nil, false, store.ErrNoAvailableMethod
+		err := store.ErrNoRollbackMethod
+		if len(reasons) > 0 {
+			err = fmt.Errorf("%w: %s", err, strings.Join(reasons, "; "))
+		}
+		return methodPlan{}, err
 	}
-	if sel.WonWithoutSnapshot && !j.Options.NoBackup {
-		// Continue-without would win the chain without the explicit
-		// confirmation: fail at job start, loudly (issue #77). The worker
-		// re-checks this for hand-written specs.
-		return nil, false, store.ErrNoRollbackMethod
-	}
-	// The per-job no-backup confirmation travels only when continue-
-	// without wins the chain (issue #77); reached after an earlier entry
-	// failed at runtime, it runs without the confirmation — loudly.
-	noBackup = j.Options.NoBackup && sel.WonWithoutSnapshot
-	return sel.Chain, noBackup, nil
+	return plan, nil
 }
 
 func (d *Dispatcher) now() time.Time {
@@ -316,7 +317,7 @@ func (d *Dispatcher) reconcileDir(ctx context.Context, id string, importing bool
 		ID: id, StackID: st.ID, StackName: st.Name, Type: spec.Type, Trigger: spec.Trigger, QueuedAt: queued,
 		Options: store.JobOptions{SnapshotID: spec.SnapshotID,
 			NoStart: spec.NoStart, PinImages: spec.PinImages, TagFallback: spec.TagFallback,
-			Import: spec.Import, LimitDownloadKiB: spec.LimitDownloadKiB, NoBackup: spec.NoBackup},
+			Import: spec.Import, LimitDownloadKiB: spec.LimitDownloadKiB},
 	}
 	if j.Trigger == "" {
 		j.Trigger = store.TriggerManual
@@ -436,7 +437,6 @@ func (d *Dispatcher) start(ctx context.Context, j store.Job) {
 	// rollback-method list; the worker re-checks availability at job start.
 	changes := j.Type == jobs.TypeUpdate || j.Type == jobs.TypeComposeApply
 	var resticRepo restic.Repo
-	noBackup := false
 	hasRepo := false
 	if !j.Type.Control() && !j.Type.Host() {
 		repo, err := d.Store.RepositoryForStack(ctx, j.StackID)
@@ -456,13 +456,14 @@ func (d *Dispatcher) start(ctx context.Context, j store.Job) {
 		}
 	}
 	var methods []string
+	var methodDrops []jobs.MethodDrop
 	if changes {
-		var err error
-		methods, noBackup, err = d.selectMethods(ctx, j, hasRepo)
+		plan, err := d.selectMethods(ctx, j, hasRepo)
 		if err != nil {
 			fail("starting job", err)
 			return
 		}
+		methods, methodDrops = plan.chain, plan.drops
 	}
 	dir := d.jobDir(j.ID)
 	if err := os.Mkdir(dir, 0o700); err != nil {
@@ -474,7 +475,7 @@ func (d *Dispatcher) start(ctx context.Context, j store.Job) {
 		SnapshotID: j.Options.SnapshotID,
 		NoStart:    j.Options.NoStart, PinImages: j.Options.PinImages, TagFallback: j.Options.TagFallback,
 		Import: j.Options.Import, LimitDownloadKiB: j.Options.LimitDownloadKiB,
-		Trigger: j.Trigger, Requester: j.Requester, NoBackup: noBackup, Methods: methods,
+		Trigger: j.Trigger, Requester: j.Requester, Methods: methods, MethodDrops: methodDrops,
 	}
 	if j.Type == jobs.TypeComposeApply {
 		spec.ComposeSHA256, spec.ComposeBaseSHA256 = j.Options.ComposeSHA256, j.Options.ComposeBaseSHA256
@@ -508,9 +509,13 @@ func (d *Dispatcher) start(ctx context.Context, j store.Job) {
 			return
 		}
 	}
-	if (j.Type == jobs.TypeRestore && !j.Options.Import) || (changes && !noBackup) {
-		// Restoring the manager's own stack (also as an update's
-		// rollback): keep the job files.
+	// Restoring the manager's own stack (also as a change job's
+	// rollback): keep the job files. Change jobs only need the carry-over
+	// when their chain can take a snapshot (restic or tar) — a rollback
+	// would else overwrite the job files; continue-without never rolls
+	// back.
+	snapshotMethod := slices.Contains(methods, snapshot.MethodRestic) || slices.Contains(methods, snapshot.MethodTar)
+	if (j.Type == jobs.TypeRestore && !j.Options.Import) || (changes && snapshotMethod) {
 		spec.CarryOverJobs = d.Template.JobsDirInStack(j.StackName)
 	}
 	if err := jobs.WriteSpec(dir, spec); err != nil {

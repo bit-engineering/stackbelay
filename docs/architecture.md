@@ -506,21 +506,28 @@ the start.
 ## Update pipeline
 
 Job type `update` (`Pipeline.Update`, update right), same queue, lock and
-log as every job. The rollback method comes from the stack's ordered
-method list (issue #76): the dispatcher builds the chain of entries
-available by configuration, the worker walks it at job start and the
-first available entry wins (`Pipeline.resolveMethod`):
+log as every job. The rollback method comes from the stack's
+rollback-method list (issue #76) — the checked methods in the fixed
+canonical order `restic → tar → none`: the dispatcher builds the chain of
+entries available by configuration (plus the dropped entries with their
+reasons, `Spec.MethodDrops`), the worker walks it at job start and the
+first **tried** entry wins (`Pipeline.resolveMethod`):
 
 1. Preflight: a retained tar snapshot from a previous failed change
    refuses the job (manual recovery first); an incomplete restore
    (`stacks.IncompleteMarker`) refuses it too. Then the chain walk:
    `restic` needs a reachable repository ("no repository configured" and
-   "unreachable" are the same case — the entry is skipped, loudly, and
-   the next one wins); `tar` always works; `none` runs without a
-   rollback point — as the chain's winner only with the explicit
-   no-backup confirmation (issue #77), reached after an earlier entry
-   failed it continues loudly. An exhausted chain fails the job before
-   anything changes. The stack must have running services. Write
+   "unreachable" are the same case — the entry is skipped and the next
+   one wins); `tar` always works; `none` runs without a rollback point —
+   the manager put it in the chain only behind the issue #77 env gate
+   and the guarded settings-UI edit, so reaching it runs. Entries
+   unavailable by configuration (drops) are not tried: info-logged with
+   their reason, not counted as positions. Logging follows the tried
+   position: the first tried entry winning logs at info (standing
+   configuration); a later tried entry winning logs exactly one warning
+   with the reasons (runtime degradation); an exhausted chain fails the
+   job before anything changes, naming every reason including the drops.
+   The stack must have running services. Write
    `metadata.txt` (the versions **before** the update).
 2. `docker compose pull --ignore-buildable --quiet -- <running services>`
    while the stack runs; failure ends the job with nothing changed. Then per
@@ -552,11 +559,10 @@ first available entry wins (`Pipeline.resolveMethod`):
 The tar snapshot is deleted after a success or a completed rollback and
 retained after a failed change without rollback, a cancellation or a
 timeout (manual recovery point; it refuses the next change until
-recovered or removed). Without a rollback point an update needs the
-explicit confirmation "no backup and no rollback"
-(`JobOptions.NoBackup`; checkbox plus dialog, for schedules when the
-schedule is created) and `STACKBELAY_ALLOW_NO_BACKUP`. Locally built
-images are not rebuilt.
+recovered or removed). `none` entries are only addable behind
+`STACKBELAY_ALLOW_NO_BACKUP` with the settings-UI confirmation dialog
+(issue #77); while the env is unset they are dropped from chains.
+Locally built images are not rebuilt.
 
 ### Update check
 
@@ -613,8 +619,9 @@ from discovery and the stack directory, never from the request.
 1. Line breaks normalized. Refused per file, text kept: empty, too large,
    not UTF-8, unchanged, or the file changed since it was loaded (the form
    carries its SHA-256; a `.env` that did not exist has an empty base and
-   is created on apply, an empty submission changes nothing). Without
-   repository the "no backup and no rollback" checkbox is required.
+   is created on apply, an empty submission changes nothing). A stack
+   whose rollback-method chain has no available entry is refused with
+   the gate message.
 2. The manager validates the new pair from temp files **outside** the
    stack directory: `docker compose --project-directory <stack> --file
    <tmp> --env-file <tmp> config --quiet`, each flag only for the files
@@ -938,9 +945,8 @@ older than 24 h are dropped.
 queue and worker path as a manual job. Each schedule is enabled on its
 own.
 
-- Types: **backup**, **update** (on a stack without repository only with
-  the stored "no backup and no rollback" confirmation,
-  `schedules.no_backup`), **cleanup** (host schedule, Host tab).
+- Types: **backup**, **update** (governed by the stack's rollback-method
+  list, issue #76), **cleanup** (host schedule, Host tab).
 - Expressions: 5 fields or descriptors (`@daily`, `@every 6h`); validated
   by `scheduler.Parse`: no seconds, no `TZ=` prefix, `@every` at least
   1 minute, at most 100 characters, must match some date. Evaluated in

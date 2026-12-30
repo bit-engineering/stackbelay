@@ -549,86 +549,137 @@ func TestReconcileImportRemovesExitedContainer(t *testing.T) {
 	}
 }
 
-// An update needs the repository unless the user confirmed an update
-// without backup; a stack with repository is always backed up.
+// A change job needs the repository only when its method chain is all
+// restic (issue #76); the carry-over for the manager's own stack applies
+// when the chain can take a snapshot (restic or tar).
 func TestUpdateRepositoryHandling(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	e.d.Template.Jobs = docker.Mount{Type: "bind", Source: "/home/docker/web/data/jobs"} // the manager lives in "web"
-
-	unconfirmed := e.submit("norepo", jobs.TypeUpdate, store.JobOptions{})
-	e.d.Step(ctx)
-	if got := e.job(unconfirmed.ID); got.State != jobs.StateFailed || !strings.Contains(got.Error, "STACKBELAY_ALLOW_NO_BACKUP") {
-		t.Fatalf("update without repository and confirmation: %+v", got)
+	readSpec := func(id string) jobs.Spec {
+		t.Helper()
+		spec, err := jobs.ReadSpec(filepath.Join(e.jobsDir, id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return spec
+	}
+	repoEnvSet := func(id string) bool {
+		t.Helper()
+		for _, cs := range e.docker.started {
+			if cs.Name == ContainerName(id) {
+				_, ok := cs.Env["RESTIC_REPOSITORY"]
+				return ok
+			}
+		}
+		return false
 	}
 
-	opts := store.JobOptions{NoBackup: true}
-	confirmed := e.submit("norepo", jobs.TypeUpdate, opts)
-	withRepo := e.submit("web", jobs.TypeUpdate, opts) // repository wins
+	// No repository and the default list ('restic,tar'): restic is dropped
+	// (grayed), tar runs — the job starts without repository settings, and
+	// the spec names the drop.
+	withDefault := e.submit("norepo", jobs.TypeUpdate, store.JobOptions{})
+	e.d.Step(ctx)
+	if got := e.job(withDefault.ID); got.State != jobs.StateRunning {
+		t.Fatalf("update without repository and default list: %+v", got)
+	}
+	if spec := readSpec(withDefault.ID); !reflect.DeepEqual(spec.Methods, []string{"tar"}) ||
+		!reflect.DeepEqual(spec.MethodDrops, []jobs.MethodDrop{{Method: "restic", Reason: "the stack has no repository configured"}}) {
+		t.Errorf("default spec of norepo: %+v", spec)
+	}
+	if repoEnvSet(withDefault.ID) {
+		t.Errorf("default norepo update got repository settings")
+	}
+	e.workerDone(withDefault.ID, jobs.Status{State: jobs.StateSucceeded})
+	e.d.Step(ctx)
+
+	norepo, err := e.st.StackByName(ctx, "norepo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	withRepo := e.submit("web", jobs.TypeUpdate, store.JobOptions{})
+	if err := e.st.SetRollbackMethods(ctx, norepo.ID, []string{"none"}); err != nil {
+		t.Fatal(err)
+	}
+	withNone := e.submit("norepo", jobs.TypeUpdate, store.JobOptions{})
 	e.d.Step(ctx)
 	for _, tc := range []struct {
-		id           string
-		wantNoBackup bool
-		wantCarry    string
-		wantRepoEnv  bool
+		id          string
+		wantMethods []string
+		wantCarry   string
+		wantRepoEnv bool
 	}{
-		{confirmed.ID, true, "", false},
-		{withRepo.ID, false, "data/jobs", true},
+		{withRepo.ID, []string{"restic", "tar"}, "data/jobs", true},
+		{withNone.ID, []string{"none"}, "", false},
 	} {
 		if got := e.job(tc.id).State; got != jobs.StateRunning {
 			t.Fatalf("job %s: %s", tc.id, got)
 		}
-		spec, err := jobs.ReadSpec(filepath.Join(e.jobsDir, tc.id))
-		if err != nil {
-			t.Fatal(err)
+		spec := readSpec(tc.id)
+		if !reflect.DeepEqual(spec.Methods, tc.wantMethods) || spec.CarryOverJobs != tc.wantCarry {
+			t.Errorf("spec of %s: methods %v, carry-over %q", spec.Stack, spec.Methods, spec.CarryOverJobs)
 		}
-		if spec.NoBackup != tc.wantNoBackup || spec.CarryOverJobs != tc.wantCarry {
-			t.Errorf("spec of %s: no_backup %v, carry-over %q", spec.Stack, spec.NoBackup, spec.CarryOverJobs)
-		}
-		var env map[string]string
-		for _, cs := range e.docker.started {
-			if cs.Name == ContainerName(tc.id) {
-				env = cs.Env
-			}
-		}
-		if _, ok := env["RESTIC_REPOSITORY"]; ok != tc.wantRepoEnv {
-			t.Errorf("spec of %s: RESTIC_REPOSITORY set = %v", spec.Stack, ok)
+		if got := repoEnvSet(tc.id); got != tc.wantRepoEnv {
+			t.Errorf("spec of %s: RESTIC_REPOSITORY set = %v", spec.Stack, got)
 		}
 	}
 
-	// A rolled-back update keeps its result.
+	// A rolled-back update keeps its result; a successful one keeps the
+	// services whose image changed.
 	e.workerDone(withRepo.ID, jobs.Status{State: jobs.StateFailed, Snapshot: "aaaaaaaa11111111",
 		RolledBack: true, Error: "update failed and was rolled back"})
+	e.workerDone(withNone.ID, jobs.Status{State: jobs.StateSucceeded, ImagesChanged: []string{"app"},
+		ReplacedImages: []string{"sha256:" + strings.Repeat("ab", 32)}})
 	e.d.Step(ctx)
 	if got := e.job(withRepo.ID); !got.Result.RolledBack || got.Snapshot == "" {
 		t.Fatalf("rolled-back update: %+v", got)
 	}
-	// A successful update keeps the services whose image changed.
-	e.workerDone(confirmed.ID, jobs.Status{State: jobs.StateSucceeded, ImagesChanged: []string{"app"},
-		ReplacedImages: []string{"sha256:" + strings.Repeat("ab", 32)}})
-	e.d.Step(ctx)
-	if got := e.job(confirmed.ID); got.State != jobs.StateSucceeded || !slices.Equal(got.Result.ImagesChanged, []string{"app"}) ||
+	if got := e.job(withNone.ID); got.State != jobs.StateSucceeded || !slices.Equal(got.Result.ImagesChanged, []string{"app"}) ||
 		len(got.Result.ReplacedImages) != 1 {
 		t.Fatalf("successful update: %+v", got)
 	}
+
+	// A tar chain runs without a repository.
+	if err := e.st.SetRollbackMethods(ctx, norepo.ID, []string{"tar"}); err != nil {
+		t.Fatal(err)
+	}
+	withTar := e.submit("norepo", jobs.TypeUpdate, store.JobOptions{})
+	e.d.Step(ctx)
+	if got := e.job(withTar.ID).State; got != jobs.StateRunning {
+		t.Fatalf("tar update: %+v", e.job(withTar.ID))
+	}
+	if spec := readSpec(withTar.ID); !reflect.DeepEqual(spec.Methods, []string{"tar"}) {
+		t.Errorf("tar spec: %+v", spec)
+	}
+	if repoEnvSet(withTar.ID) {
+		t.Errorf("tar update got repository settings")
+	}
 }
 
-// Issue #77: without STACKBELAY_ALLOW_NO_BACKUP a change job queued
-// without backup fails at start, even when confirmed at queue time.
+// Issue #77: continue-without in the list is inert while
+// STACKBELAY_ALLOW_NO_BACKUP is unset — chain evaluation drops it and the
+// job fails at start with the gate message.
 func TestUpdateNoBackupGate(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
+	norepo, err := e.st.StackByName(ctx, "norepo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetRollbackMethods(ctx, norepo.ID, []string{"none"}); err != nil {
+		t.Fatal(err)
+	}
 	e.d.AllowNoBackup = false
-	j := e.submit("norepo", jobs.TypeUpdate, store.JobOptions{NoBackup: true})
+	j := e.submit("norepo", jobs.TypeUpdate, store.JobOptions{})
 	e.d.Step(ctx)
 	if got := e.job(j.ID); got.State != jobs.StateFailed || !strings.Contains(got.Error, "STACKBELAY_ALLOW_NO_BACKUP") {
 		t.Fatalf("gated update without backup: %+v", got)
 	}
 }
 
-// Issue #76 slice 3a: the dispatcher selects the first available method
-// of the stack's rollback-method list; methods the worker cannot execute
-// yet are skipped loudly.
+// Issue #76: the dispatcher hands the worker the chain of entries available
+// by configuration (canonical order) plus the dropped entries with their
+// reasons; the worker walks the chain at job start.
 func TestRollbackMethodSelection(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -646,35 +697,32 @@ func TestRollbackMethodSelection(t *testing.T) {
 		e.d.Step(ctx)
 	}
 
-	// Repository stack, default list [restic, none], env gate open: the
-	// chain keeps both entries; restic wins in the worker.
+	// Repository stack, default list ('restic,tar'): the chain is both.
 	j := e.submit("web", jobs.TypeUpdate, store.JobOptions{})
 	e.d.Step(ctx)
 	if got := e.job(j.ID).State; got != jobs.StateRunning {
 		t.Fatalf("web update: %+v", e.job(j.ID))
 	}
-	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{snapshot.MethodRestic, snapshot.MethodNone}) || spec.NoBackup {
+	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{snapshot.MethodRestic, snapshot.MethodTar}) {
 		t.Errorf("web spec: %+v", spec)
 	}
 	done(j.ID)
 
-	// No-repo stack, confirmed: chain [none] with the confirmation.
-	j = e.submit("norepo", jobs.TypeUpdate, store.JobOptions{NoBackup: true})
+	// No-repo stack, default list: restic is dropped (grayed), tar runs,
+	// and the spec names the drop.
+	j = e.submit("norepo", jobs.TypeUpdate, store.JobOptions{})
 	e.d.Step(ctx)
-	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{snapshot.MethodNone}) || !spec.NoBackup {
-		t.Errorf("norepo confirmed spec: %+v", spec)
+	if got := e.job(j.ID).State; got != jobs.StateRunning {
+		t.Fatalf("norepo default: %+v", e.job(j.ID))
+	}
+	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{snapshot.MethodTar}) ||
+		len(spec.MethodDrops) != 1 || spec.MethodDrops[0].Method != snapshot.MethodRestic {
+		t.Errorf("norepo default spec: %+v", spec)
 	}
 	done(j.ID)
 
-	// No-repo stack, unconfirmed: continue-without would win the chain
-	// without the confirmation — the job fails at start, loudly.
-	j = e.submit("norepo", jobs.TypeUpdate, store.JobOptions{})
-	e.d.Step(ctx)
-	if got := e.job(j.ID); got.State != jobs.StateFailed || !strings.Contains(got.Error, "STACKBELAY_ALLOW_NO_BACKUP") {
-		t.Fatalf("norepo unconfirmed: %+v", got)
-	}
-
-	// List [tar, restic] on a repo stack: the chain keeps both, tar first.
+	// A list given out of order is stored and walked canonically: restic
+	// before tar.
 	web, err := e.st.StackByName(ctx, "web")
 	if err != nil {
 		t.Fatal(err)
@@ -684,17 +732,17 @@ func TestRollbackMethodSelection(t *testing.T) {
 	}
 	j = e.submit("web", jobs.TypeUpdate, store.JobOptions{})
 	e.d.Step(ctx)
-	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{snapshot.MethodTar, snapshot.MethodRestic}) {
-		t.Errorf("tar-first spec: %+v", spec)
+	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{snapshot.MethodRestic, snapshot.MethodTar}) {
+		t.Errorf("canonical spec: %+v", spec)
 	}
 	done(j.ID)
 
-	// List [tar] on the no-repo stack: runs without a repository and
-	// without any confirmation.
 	norepo, err := e.st.StackByName(ctx, "norepo")
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	// List [tar] on the no-repo stack: runs without a repository.
 	if err := e.st.SetRollbackMethods(ctx, norepo.ID, []string{"tar"}); err != nil {
 		t.Fatal(err)
 	}
@@ -703,17 +751,28 @@ func TestRollbackMethodSelection(t *testing.T) {
 	if got := e.job(j.ID).State; got != jobs.StateRunning {
 		t.Fatalf("norepo tar update: %+v", e.job(j.ID))
 	}
-	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{snapshot.MethodTar}) || spec.NoBackup {
+	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{snapshot.MethodTar}) {
 		t.Errorf("norepo tar spec: %+v", spec)
 	}
 	done(j.ID)
 
-	// Env gate closed, list [none]: fails with the gate message.
-	e.d.AllowNoBackup = false
+	// List [none] on the no-repo stack, env gate open: runs without.
 	if err := e.st.SetRollbackMethods(ctx, norepo.ID, []string{"none"}); err != nil {
 		t.Fatal(err)
 	}
-	j = e.submit("norepo", jobs.TypeUpdate, store.JobOptions{NoBackup: true})
+	j = e.submit("norepo", jobs.TypeUpdate, store.JobOptions{})
+	e.d.Step(ctx)
+	if got := e.job(j.ID).State; got != jobs.StateRunning {
+		t.Fatalf("norepo none update: %+v", e.job(j.ID))
+	}
+	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{snapshot.MethodNone}) {
+		t.Errorf("norepo none spec: %+v", spec)
+	}
+	done(j.ID)
+
+	// Env gate closed, list [none]: none is dropped, the chain is empty.
+	e.d.AllowNoBackup = false
+	j = e.submit("norepo", jobs.TypeUpdate, store.JobOptions{})
 	e.d.Step(ctx)
 	if got := e.job(j.ID); got.State != jobs.StateFailed || !strings.Contains(got.Error, "STACKBELAY_ALLOW_NO_BACKUP") {
 		t.Fatalf("gated none: %+v", got)
@@ -759,7 +818,16 @@ func TestComposeApplyHandoff(t *testing.T) {
 		t.Fatalf("env.new %q, %v", got, err)
 	}
 
-	// Without repository only with confirmation (like an update).
+	// Without repository and continue-without gated off: the chain is
+	// empty — the job fails at start naming the env var (like an update).
+	norepo, err := e.st.StackByName(ctx, "norepo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetRollbackMethods(ctx, norepo.ID, []string{"none"}); err != nil {
+		t.Fatal(err)
+	}
+	e.d.AllowNoBackup = false
 	n := e.submit("norepo", jobs.TypeComposeApply, store.JobOptions{ComposeSHA256: sum, ComposeBaseSHA256: base})
 	e.d.Step(ctx)
 	if got := e.job(n.ID); got.State != jobs.StateFailed || !strings.Contains(got.Error, "STACKBELAY_ALLOW_NO_BACKUP") {

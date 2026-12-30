@@ -171,7 +171,6 @@ func TestHostSchedules(t *testing.T) {
 	for _, bad := range []Schedule{
 		{StackID: web, CronExpr: "@daily", Type: jobs.TypeCleanup},
 		{CronExpr: "@daily", Type: jobs.TypeBackup},
-		{CronExpr: "@daily", Type: jobs.TypeCleanup, NoBackup: true},
 	} {
 		if _, err := s.CreateSchedule(ctx, bad); err == nil {
 			t.Errorf("schedule %+v accepted", bad)

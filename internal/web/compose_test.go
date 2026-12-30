@@ -110,7 +110,7 @@ func TestComposeEditor(t *testing.T) {
 	}
 	id := strings.TrimPrefix(r.location, jobLocation)
 	j, err := e.st.JobByID(ctx, id)
-	if err != nil || j.Type != jobs.TypeComposeApply || j.Options.ComposeFile != "compose.yaml" || j.Options.NoBackup ||
+	if err != nil || j.Type != jobs.TypeComposeApply || j.Options.ComposeFile != "compose.yaml" ||
 		j.Options.ComposeBaseSHA256 != base || j.Options.ComposeSHA256 != jobs.SHA256Hex([]byte(newContent)) ||
 		j.Options.EnvSHA256 != "" {
 		t.Fatalf("job %+v, %v", j, err)
@@ -148,21 +148,32 @@ func TestComposeEditor(t *testing.T) {
 	}
 	curBase := jobs.SHA256Hex([]byte("services: {}\n"))
 
-	// Without repository (db): confirmation required, job without backup.
+	// Without repository (db) and only restic in the list: the chain is
+	// empty — the editor shows the gate message and applying is refused.
+	db, _ := e.st.StackByName(ctx, "db")
+	if err := e.st.SetRollbackMethods(ctx, db.ID, []string{"restic"}); err != nil {
+		t.Fatal(err)
+	}
 	dbBase := jobs.SHA256Hex([]byte("services: {}\n"))
 	r = e.get("/stacks/db/compose")
-	if !strings.Contains(r.body, "no backup and no rollback") || !strings.Contains(r.body, `name="confirm_no_backup"`) {
+	if !strings.Contains(r.body, "no rollback method available") {
 		t.Fatalf("db editor:\n%s", r.body)
 	}
 	if r = post("db", form("content_compose", "services:\n  x: {}\n", "base_compose", dbBase)); r.status != http.StatusBadRequest {
-		t.Fatalf("unconfirmed: %d", r.status)
+		t.Fatalf("gated apply: %d", r.status)
 	}
-	r = post("db", form("content_compose", "services:\n  x: {}\n", "base_compose", dbBase, "confirm_no_backup", "on"))
+	// With continue-without in the list (env gate open): the editor warns
+	// standing and applying runs.
+	if err := e.st.SetRollbackMethods(ctx, db.ID, []string{"none"}); err != nil {
+		t.Fatal(err)
+	}
+	r = e.get("/stacks/db/compose")
+	if !strings.Contains(r.body, "without a rollback point") {
+		t.Fatalf("db editor with continue-without:\n%s", r.body)
+	}
+	r = post("db", form("content_compose", "services:\n  x: {}\n", "base_compose", dbBase))
 	if r.status != http.StatusSeeOther {
-		t.Fatalf("confirmed: %d %s", r.status, r.body)
-	}
-	if j, _ := e.st.JobByID(ctx, strings.TrimPrefix(r.location, jobLocation)); !j.Options.NoBackup {
-		t.Fatalf("db job %+v", j)
+		t.Fatalf("apply with continue-without: %d %s", r.status, r.body)
 	}
 
 	// Size and text checks.
@@ -319,6 +330,11 @@ func TestComposeEditorUnavailable(t *testing.T) {
 	e.setupStacks()
 	e.setupLogs()
 	e.loginAdmin()
+	// web has no repository in this env: give it a tar chain so applies run.
+	web, _ := e.st.StackByName(context.Background(), "web")
+	if err := e.st.SetRollbackMethods(context.Background(), web.ID, []string{"tar"}); err != nil {
+		t.Fatal(err)
+	}
 	big := filepath.Join(e.server.StacksRoot, "web", "compose.yaml")
 	if err := os.WriteFile(big, []byte(strings.Repeat("#", jobs.MaxComposeBytes+1)), 0o644); err != nil {
 		t.Fatal(err)
@@ -330,19 +346,19 @@ func TestComposeEditorUnavailable(t *testing.T) {
 		t.Fatalf("large file:\n%s", r.body)
 	}
 	// An env-only change still applies while the compose file is too
-	// large to edit (web has no repository here: confirmation required).
+	// large to edit.
 	v := &fakeValidator{}
 	e.server.Compose = v
 	token := e.csrf("/stacks/web/compose")
 	r = e.post("/stacks/web/compose", url.Values{
-		"csrf_token": {token}, "content_env": {"A=1\n"}, "base_env": {""}, "confirm_no_backup": {"on"},
+		"csrf_token": {token}, "content_env": {"A=1\n"}, "base_env": {""},
 	})
 	if r.status != http.StatusSeeOther {
 		t.Fatalf("env-only apply with large compose file: %d\n%s", r.status, r.body)
 	}
 	id := strings.TrimPrefix(r.location, jobLocation)
 	j, err := e.st.JobByID(context.Background(), id)
-	if err != nil || j.Options.EnvSHA256 == "" || j.Options.ComposeSHA256 != "" || !j.Options.NoBackup {
+	if err != nil || j.Options.EnvSHA256 == "" || j.Options.ComposeSHA256 != "" {
 		t.Fatalf("job %+v, %v", j, err)
 	}
 	if content, err := e.st.JobFileContent(context.Background(), id, store.JobFileEnv); err != nil || string(content) != "A=1\n" {

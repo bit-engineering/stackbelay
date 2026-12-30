@@ -134,7 +134,7 @@ func TestComposeApplyWithoutBackup(t *testing.T) {
 	}{
 		{"success", nil, "", []string{"docker.Services", "docker.Stop", "docker.Services", "docker.Up app,db,never", "docker.WaitHealthy",
 			"docker.Services"}, newCompose},
-		{"unhealthy: not rolled back", func(e *env) { e.docker.failOn["WaitHealthy"] = errBoom }, "not rolled back (no repository)",
+		{"unhealthy: not rolled back", func(e *env) { e.docker.failOn["WaitHealthy"] = errBoom }, "not rolled back (continue-without)",
 			[]string{"docker.Services", "docker.Stop", "docker.Services", "docker.Up app,db,never", "docker.WaitHealthy"}, newCompose},
 		{"stop fails: old containers restart, file unchanged", func(e *env) { e.docker.failOn["Stop"] = errBoom }, "stopping stack",
 			[]string{"docker.Services", "docker.Stop", "docker.Start app,db", "docker.WaitHealthy"}, "services:\n  app: {}\n"},

@@ -50,15 +50,12 @@ type ChangeResult struct {
 // change: the job ends successfully before any snapshot or stop.
 var errUnchanged = errors.New("nothing to change")
 
-// ErrNoRollbackMethod gates change jobs that would run without a rollback
-// point (issue #77): they fail unless STACKBELAY_ALLOW_NO_BACKUP is set
-// and — when continue-without wins the method chain — the explicit
-// no-backup confirmation was given.
-var ErrNoRollbackMethod = errors.New("no rollback method available: configure one in the stack's rollback method list, or set STACKBELAY_ALLOW_NO_BACKUP to allow changes without backup and rollback")
-
 // ErrNoAvailableMethod is returned when a change job's rollback-method
-// chain (issue #76) has no entry available at job start.
-var ErrNoAvailableMethod = errors.New("no available rollback method: every entry of the stack's rollback method list failed at job start; see the job log")
+// chain (issue #76) has no entry available at job start: every entry
+// failed the worker's availability check (the job log holds the per-entry
+// reasons). The config-level gate — an empty chain at dispatch — is
+// store.ErrNoRollbackMethod.
+var ErrNoAvailableMethod = errors.New("no available rollback method: every entry of the rollback-method chain failed at job start; see the job log")
 
 // change describes a job that changes a stack the same way: back up, change,
 // start, verify, and roll back to the backup if it does not come up.
@@ -68,9 +65,11 @@ type change struct {
 	// configuration-level selection from the stack's list, walked by
 	// runChange at job start (see Pipeline.resolveMethod).
 	methods []string
-	// noBackup is the explicit confirmation that the job may run without
-	// a rollback point when continue-without wins the chain (issue #77).
-	noBackup bool
+	// drops lists the entries unavailable by configuration (issue #76):
+	// skipped in the walk, info-logged with their reason, not tried and
+	// not counted as positions; named in the error when no entry wins.
+	// See Spec.MethodDrops.
+	drops []MethodDrop
 	// method is the resolved rollback method, set by runChange after
 	// walking the chain: snapshot.MethodRestic, MethodTar or MethodNone.
 	method    string
@@ -110,48 +109,50 @@ func (c change) snapshotRef(id string) string {
 }
 
 // resolveMethod walks the rollback-method chain of a change job (issue
-// #76) and returns the first entry available at job start. Availability is
-// re-checked here, in the worker, because only the worker can test it:
-// restic needs a reachable repository — "no repository configured" and
-// "unreachable" are the same case: the entry is unavailable and the next
-// one wins. tar always works (a retained snapshot from a previous failed
-// change was already refused by the caller's preflight). none runs without
-// a snapshot: reached after an earlier entry failed at runtime it
-// continues loudly (the manager put it in the chain behind the issue #77
-// gate); reached as the chain's winner it needs the explicit no-backup
-// confirmation, without which the job fails loudly — changing a stack
-// without any rollback point must never happen silently.
-func (p *Pipeline) resolveMethod(ctx context.Context, log *slog.Logger, stack stacks.Stack, methods []string, noBackup bool) (string, error) {
-	failed := false
+// #76) and returns the first tried entry available at job start.
+// Availability is re-checked here, in the worker, because only the
+// worker can test it: restic needs a reachable repository — "no
+// repository configured" and "unreachable" are the same case: the entry
+// is unavailable and the next one wins. tar always works (a retained
+// snapshot from a previous failed change was already refused by the
+// caller's preflight). none runs without a rollback point: the manager
+// put it in the chain only behind the issue #77 env gate and the guarded
+// settings-UI edit, so reaching it runs.
+//
+// Entries the manager marked unavailable by configuration (drops) are
+// not tried: they are info-logged with their reason, do not count as
+// positions, and are named in the error when no entry wins.
+//
+// Logging policy (issue #76): of the tried entries, the first one
+// winning is the standing configuration — info, no alarm. A later tried
+// entry winning means an earlier tried entry failed at runtime — exactly
+// one warning with the reasons. No entry winning fails the job; the
+// failed-job path logs the error and notifies.
+func (p *Pipeline) resolveMethod(ctx context.Context, log *slog.Logger, stack stacks.Stack, methods []string, drops []MethodDrop) (string, error) {
 	var reasons []string
+	for _, d := range drops {
+		log.Info("rollback method unavailable by configuration; skipping",
+			"method", d.Method, "reason", d.Reason, "stack", stack.Name)
+		reasons = append(reasons, d.Method+": "+d.Reason)
+	}
+	tried := 0
 	for _, m := range methods {
+		tried++
 		switch m {
 		case snapshot.MethodRestic:
 			if err := p.Restic.CheckRepo(ctx, p.Repo); err != nil {
-				log.Warn("rollback method restic unavailable: repository not reachable; trying the next entry",
+				log.Info("rollback method restic unavailable: repository not reachable; trying the next entry",
 					"stack", stack.Name, "error", err)
 				reasons = append(reasons, "restic: repository not reachable")
-				failed = true
 				continue
 			}
-			return snapshot.MethodRestic, nil
+			return logWonMethod(log, stack, tried, m, reasons), nil
 		case snapshot.MethodTar:
-			return snapshot.MethodTar, nil
+			return logWonMethod(log, stack, tried, m, reasons), nil
 		case snapshot.MethodNone:
-			if !failed && !noBackup {
-				// Continue-without as the chain's winner without the
-				// explicit confirmation must never run silently.
-				return "", fmt.Errorf("%w: the method chain reached continue-without without the explicit no-backup confirmation", ErrNoRollbackMethod)
-			}
-			if failed {
-				log.Warn("an earlier rollback method failed at job start; continuing WITHOUT a rollback point",
-					"stack", stack.Name)
-			} else {
-				log.Warn("continuing WITHOUT a rollback point (continue-without, confirmed)", "stack", stack.Name)
-			}
-			return snapshot.MethodNone, nil
+			return logWonMethod(log, stack, tried, m, reasons), nil
 		default:
-			log.Warn("unknown rollback method in chain, skipping", "method", m, "stack", stack.Name)
+			log.Info("unknown rollback method in chain, skipping", "method", m, "stack", stack.Name)
 			reasons = append(reasons, m+": unknown method")
 		}
 	}
@@ -159,6 +160,31 @@ func (p *Pipeline) resolveMethod(ctx context.Context, log *slog.Logger, stack st
 		return "", fmt.Errorf("%w: %s", ErrNoAvailableMethod, strings.Join(reasons, "; "))
 	}
 	return "", ErrNoAvailableMethod
+}
+
+// logWonMethod logs the outcome of the chain walk by tried position
+// (issue #76) and returns the winning method: the first tried entry
+// winning is the standing configuration (info); a later tried entry
+// winning means earlier tried entries failed at runtime — one warning
+// with the reasons. continue-without always names the consequence.
+func logWonMethod(log *slog.Logger, stack stacks.Stack, tried int, method string, reasons []string) string {
+	if tried == 1 {
+		if method == snapshot.MethodNone {
+			log.Info("continuing without a rollback point (continue-without is the first tried entry)",
+				"stack", stack.Name)
+		} else {
+			log.Info("rollback method "+method+" (first tried entry)", "stack", stack.Name)
+		}
+		return method
+	}
+	if method == snapshot.MethodNone {
+		log.Warn("continuing WITHOUT a rollback point: continue-without won after earlier tried entries failed",
+			"stack", stack.Name, "tried", tried, "failed", reasons)
+	} else {
+		log.Warn("rollback method "+method+" won after earlier tried entries failed",
+			"stack", stack.Name, "tried", tried, "failed", reasons)
+	}
+	return method
 }
 
 // runChange runs c on stack: resolve the method chain -> metadata.txt ->
@@ -197,7 +223,7 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 	if err := requireComplete(stack); err != nil {
 		return res, err
 	}
-	method, err := p.resolveMethod(ctx, log, stack, c.methods, c.noBackup)
+	method, err := p.resolveMethod(ctx, log, stack, c.methods, c.drops)
 	if err != nil {
 		return res, err
 	}
@@ -344,9 +370,11 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 
 	// 7. Rollback.
 	if c.none() {
-		log.Error("NOT ROLLED BACK: the stack has no repository, so there is no backup to return to. " +
+		// The change failed and continue-without was the method: there is
+		// no rollback point to return to. A failure is loud.
+		log.Error("NOT ROLLED BACK: the change ran with continue-without (no rollback point). " +
 			"The stack is left as it is; check it manually.")
-		return res, fmt.Errorf("%s failed and was not rolled back (no repository): %w", c.name, failure)
+		return res, fmt.Errorf("%s failed and was not rolled back (continue-without): %w", c.name, failure)
 	}
 	log.Warn("rolling back: restoring the final snapshot with the previous image versions", "snapshot", res.Snapshot)
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), orDefault(p.RollbackTimeout, DefaultRollbackTimeout))

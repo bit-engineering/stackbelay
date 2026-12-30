@@ -17,7 +17,6 @@ import (
 	"github.com/bit-engineering/stackbelay/internal/dispatch"
 	"github.com/bit-engineering/stackbelay/internal/jobs"
 	"github.com/bit-engineering/stackbelay/internal/restic"
-	"github.com/bit-engineering/stackbelay/internal/snapshot"
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 	"github.com/bit-engineering/stackbelay/internal/store"
 )
@@ -43,16 +42,18 @@ func (s *Server) jobsUnavailable() string {
 }
 
 // gateMessage is the message shown when a stack's rollback-method chain
-// (issue #76) has no entry available by configuration: the issue #77 gate
-// message when continue-without was dropped by the env gate, otherwise the
-// exhausted-chain message.
+// (issue #76) has no entry available by configuration — the same error the
+// dispatcher fails the job with, naming the unavailable entries with their
+// reasons when there are any.
 func gateMessage(sel store.MethodSelection) string {
-	for _, drop := range sel.Dropped {
-		if drop.Method == snapshot.MethodNone {
-			return store.ErrNoRollbackMethod.Error()
-		}
+	if len(sel.Dropped) == 0 {
+		return store.ErrNoRollbackMethod.Error()
 	}
-	return store.ErrNoAvailableMethod.Error()
+	reasons := make([]string, 0, len(sel.Dropped))
+	for _, d := range sel.Dropped {
+		reasons = append(reasons, d.Method+": "+d.Reason)
+	}
+	return store.ErrNoRollbackMethod.Error() + " (" + strings.Join(reasons, "; ") + ")"
 }
 
 // startBackup queues a manual backup of a stack.

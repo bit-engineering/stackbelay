@@ -60,23 +60,25 @@ func TestRollbackMethods(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The default keeps today's behavior (issue #76).
-	if st.RollbackMethods != DefaultRollbackMethods || !reflect.DeepEqual(st.Methods(), []string{"restic", "none"}) {
+	// The default (issue #76): restic and tar — tar works without any
+	// setup, restic is pre-armed until a repository is assigned.
+	if st.RollbackMethods != DefaultRollbackMethods || !reflect.DeepEqual(st.Methods(), []string{"restic", "tar"}) {
 		t.Fatalf("default rollback methods: %+v", st)
 	}
 
-	// A custom list is stored, read back, and kept across a re-sync.
-	if err := s.SetRollbackMethods(ctx, st.ID, []string{"tar", "restic"}); err != nil {
+	// A custom list is stored in canonical order, read back, and kept
+	// across a re-sync.
+	if err := s.SetRollbackMethods(ctx, st.ID, []string{"none", "tar"}); err != nil {
 		t.Fatal(err)
 	}
 	st, err = s.StackByName(ctx, "web")
-	if err != nil || !reflect.DeepEqual(st.Methods(), []string{"tar", "restic"}) {
+	if err != nil || st.RollbackMethods != "tar,none" || !reflect.DeepEqual(st.Methods(), []string{"tar", "none"}) {
 		t.Fatalf("stored rollback methods: %+v, %v", st, err)
 	}
 	if err := s.SyncStacks(ctx, []string{"web"}); err != nil {
 		t.Fatal(err)
 	}
-	if st, err = s.StackByName(ctx, "web"); err != nil || !reflect.DeepEqual(st.Methods(), []string{"tar", "restic"}) {
+	if st, err = s.StackByName(ctx, "web"); err != nil || !reflect.DeepEqual(st.Methods(), []string{"tar", "none"}) {
 		t.Fatalf("rollback methods lost on re-sync: %+v, %v", st, err)
 	}
 
@@ -284,30 +286,30 @@ func TestSelectMethods(t *testing.T) {
 		hasRepo       bool
 		allowNoBackup bool
 		wantChain     []string
-		wantReaches   bool
 		wantWon       bool
 		wantNeedsRepo bool
 		wantDrops     int
 	}{
-		{"default, repo, gate open", "restic,none", true, true, []string{"restic", "none"}, true, false, false, 0},
-		{"default, repo, gate closed", "restic,none", true, false, []string{"restic"}, false, false, true, 1},
-		{"default, no repo, gate open", "restic,none", false, true, []string{"none"}, true, true, false, 1},
-		{"default, no repo, gate closed", "restic,none", false, false, nil, false, false, false, 2},
-		{"tar only, no repo", "tar", false, false, []string{"tar"}, false, false, false, 0},
-		{"tar before none", "tar,none", false, true, []string{"tar", "none"}, false, false, false, 0},
-		{"none before tar", "none,tar", false, true, []string{"none", "tar"}, true, true, false, 0},
-		{"restic after tar, repo", "tar,restic", true, false, []string{"tar", "restic"}, false, false, false, 0},
-		{"none only, gate open", "none", false, true, []string{"none"}, true, true, false, 0},
-		{"none only, gate closed", "none", true, false, nil, false, false, false, 1},
+		{"restic only, repo", "restic", true, false, []string{"restic"}, false, true, 0},
+		{"restic only, no repo", "restic", false, false, nil, false, false, 1},
+		{"default list, repo", "restic,tar", true, false, []string{"restic", "tar"}, false, false, 0},
+		{"default list, no repo", "restic,tar", false, false, []string{"tar"}, false, false, 1},
+		{"restic+none, repo, gate open", "restic,none", true, true, []string{"restic", "none"}, false, false, 0},
+		{"restic+none, repo, gate closed", "restic,none", true, false, []string{"restic"}, false, true, 1},
+		{"restic+none, no repo, gate open", "restic,none", false, true, []string{"none"}, true, false, 1},
+		{"restic+none, no repo, gate closed", "restic,none", false, false, nil, false, false, 2},
+		{"tar only, no repo", "tar", false, false, []string{"tar"}, false, false, 0},
+		{"tar before none", "tar,none", false, true, []string{"tar", "none"}, false, false, 0},
+		{"stored non-canonically: none,tar", "none,tar", false, true, []string{"tar", "none"}, false, false, 0},
+		{"stored non-canonically: tar,restic", "tar,restic", true, false, []string{"restic", "tar"}, false, false, 0},
+		{"none only, gate open", "none", false, true, []string{"none"}, true, false, 0},
+		{"none only, gate closed", "none", true, false, nil, false, false, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := Stack{RollbackMethods: tc.list}
 			sel := st.SelectMethods(tc.hasRepo, tc.allowNoBackup)
 			if !reflect.DeepEqual(sel.Chain, tc.wantChain) {
 				t.Errorf("chain = %v, want %v", sel.Chain, tc.wantChain)
-			}
-			if sel.ReachesNone != tc.wantReaches {
-				t.Errorf("ReachesNone = %t, want %t", sel.ReachesNone, tc.wantReaches)
 			}
 			if sel.WonWithoutSnapshot != tc.wantWon {
 				t.Errorf("WonWithoutSnapshot = %t, want %t", sel.WonWithoutSnapshot, tc.wantWon)
@@ -319,5 +321,63 @@ func TestSelectMethods(t *testing.T) {
 				t.Errorf("dropped = %v, want %d entries", sel.Dropped, tc.wantDrops)
 			}
 		})
+	}
+}
+
+// Migration 0025 (issue #76/#77) adds the rollback-method list with the
+// default 'restic,tar' — no backfill: schedules that ran without backup
+// under 0.1 get the default list (a tar snapshot, restic once a repository
+// is assigned), and admins re-enable continue-without themselves behind
+// STACKBELAY_ALLOW_NO_BACKUP. The schedules.no_backup column is dropped.
+func TestRollbackMethodsMigration(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "test.db")
+	raw, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms, err := loadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := raw.ExecContext(ctx, q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL) STRICT`)
+	for _, m := range ms {
+		if m.version > 24 {
+			break
+		}
+		exec(m.sql)
+		exec(`INSERT INTO schema_migrations VALUES (?, ?, '2026-11-01T00:00:00Z')`, m.version, m.name)
+	}
+	exec(`INSERT INTO stacks (id, name) VALUES (1, 'web'), (2, 'db'), (3, 'plain')`)
+	// db opted in under 0.1 (no-backup update schedule), web has a plain
+	// update schedule, plain has no schedule.
+	exec(`INSERT INTO schedules (id, stack_id, cron_expr, job_type, no_backup, enabled) VALUES
+	      (1, 2, '@daily', 'update', 1, 1), (2, 1, '@daily', 'update', 0, 1)`)
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(ctx, dbPath, testBox(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for name, want := range map[string]string{"db": "restic,tar", "web": "restic,tar", "plain": "restic,tar"} {
+		st, err := s.StackByName(ctx, name)
+		if err != nil || st.RollbackMethods != want {
+			t.Errorf("stack %s: rollback_methods = %q, %v; want %q", name, st.RollbackMethods, err, want)
+		}
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('schedules') WHERE name = 'no_backup'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("schedules.no_backup column still present")
 	}
 }

@@ -431,7 +431,7 @@ func executeStack(ctx context.Context, p *jobs.Pipeline, spec jobs.Spec, jobDir 
 		return err
 	case jobs.TypeUpdate:
 		res, err := p.Update(ctx, stack, jobs.UpdateOptions{
-			Methods: spec.Methods, NoBackup: spec.NoBackup, Backup: !spec.NoBackup, CarryOver: spec.CarryOverJobs,
+			Methods: spec.Methods, MethodDrops: spec.MethodDrops, Backup: !spec.NoBackup, CarryOver: spec.CarryOverJobs,
 		})
 		recordChange(status, res)
 		return err
@@ -454,7 +454,7 @@ func executeStack(ctx context.Context, p *jobs.Pipeline, spec jobs.Spec, jobDir 
 		res, err := p.ComposeApply(ctx, stack, jobs.ComposeApplyOptions{
 			Content: content, BaseSHA256: spec.ComposeBaseSHA256,
 			EnvContent: envContent, EnvBaseSHA256: spec.EnvBaseSHA256,
-			Methods: spec.Methods, NoBackup: spec.NoBackup, Backup: !spec.NoBackup, CarryOver: spec.CarryOverJobs,
+			Methods: spec.Methods, MethodDrops: spec.MethodDrops, Backup: !spec.NoBackup, CarryOver: spec.CarryOverJobs,
 			PreviousCopy:    filepath.Join(jobDir, jobs.ComposePreviousFile),
 			EnvPreviousCopy: filepath.Join(jobDir, jobs.EnvPreviousFile),
 		})

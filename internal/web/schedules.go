@@ -81,7 +81,6 @@ func (s *Server) createSchedule(w http.ResponseWriter, r *http.Request) {
 		CronExpr: scheduler.Normalize(r.PostFormValue("cron_expr")),
 		Update:   r.PostFormValue("job_type") == string(jobs.TypeUpdate),
 	}
-	in.ConfirmNoBackup = r.PostFormValue("confirm_no_backup") == "on"
 	expr := in.CronExpr
 	fail := func(msg string) {
 		s.renderSettings(w, r, st, settingsView{Status: http.StatusBadRequest, Error: msg, NewSchedule: in})
@@ -116,15 +115,6 @@ func (s *Server) createSchedule(w http.ResponseWriter, r *http.Request) {
 			fail(gateMessage(sel))
 			return
 		}
-		// Like a manual update: when continue-without wins the method
-		// chain, only after the explicit confirmation (issue #77).
-		if sel.WonWithoutSnapshot {
-			if !in.ConfirmNoBackup {
-				fail("This stack runs updates without backup and without rollback: confirm that its scheduled updates run without backup and without rollback.")
-				return
-			}
-			sc.NoBackup = true
-		}
 	}
 	id, err := s.Store.CreateSchedule(ctx, sc)
 	if err != nil {
@@ -132,7 +122,7 @@ func (s *Server) createSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, store.AuditEntry{UserID: authFrom(ctx).User.ID, Action: "schedule.create", StackID: st.ID,
-		Detail: fmt.Sprintf("schedule %d: %s %s, without backup: %t", id, sc.Type, expr, sc.NoBackup)})
+		Detail: fmt.Sprintf("schedule %d: %s %s", id, sc.Type, expr)})
 	s.reloadSchedules(ctx)
 	http.Redirect(w, r, settingsURL(st), http.StatusSeeOther) //nolint:gosec // G710: same-site path, see settingsURL
 }

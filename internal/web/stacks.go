@@ -162,10 +162,10 @@ type settingsTab struct {
 	AllSchedulesEnabled, AllSchedulesDisabled bool
 	// NewSchedule holds the input of the "add schedule" form after an error.
 	NewSchedule newSchedule
-	// ScheduleConfirmNoBackup says the "add schedule" form needs the
-	// explicit no-backup confirmation for update schedules: continue-
-	// without wins the method chain (issue #77).
-	ScheduleConfirmNoBackup bool
+	// ScheduleWithoutRollback says continue-without wins the stack's
+	// method chain: scheduled updates run without a rollback point
+	// (standing warning on the form, issue #76/#77).
+	ScheduleWithoutRollback bool
 	TimeZone                string // the manager's time zone, in which schedules run
 	// SourceHosts are the hosts the stack can list snapshots of (this
 	// host first); SourceHost is the chosen one.
@@ -348,9 +348,8 @@ type settingsView struct {
 
 // newSchedule is the input of the "add schedule" form.
 type newSchedule struct {
-	CronExpr        string
-	Update          bool // job type update (default: backup)
-	ConfirmNoBackup bool // update on a stack without repository: "no backup, no rollback" confirmed
+	CronExpr string
+	Update   bool // job type update (default: backup)
 }
 
 // renderSettings renders the Settings tab.
@@ -380,7 +379,7 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, st store
 		Schedules:   scheds,
 		TimeZone:    s.zoneName() + s.now().In(s.loc()).Format(" (MST, -07:00)"),
 	}
-	page.ScheduleConfirmNoBackup = st.SelectMethods(repo.Exists, s.AllowNoBackup).WonWithoutSnapshot
+	page.ScheduleWithoutRollback = st.SelectMethods(repo.Exists, s.AllowNoBackup).WonWithoutSnapshot
 	page.NewSchedule = v.NewSchedule
 	page.AllSchedulesEnabled, page.AllSchedulesDisabled = true, true
 	for _, sc := range scheds {

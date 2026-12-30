@@ -32,10 +32,6 @@ type JobOptions struct {
 	Import bool `json:"import,omitempty"`
 	// LimitDownloadKiB (restore): restic --limit-download, KiB/s; 0 = none.
 	LimitDownloadKiB int `json:"limit_download_kib,omitempty"`
-	// NoBackup (update): the user confirmed updating a stack without
-	// repository, i.e. without backup and without rollback. It only takes
-	// effect if the stack still has no repository when the job starts.
-	NoBackup bool `json:"no_backup,omitempty"`
 	// Compose editor (compose-apply): the files of the stack the editor
 	// changed, each with the SHA-256 (hex) of the content the editor
 	// started from and of the new content (stored in job_files, see

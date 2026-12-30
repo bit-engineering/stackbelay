@@ -12,11 +12,14 @@ All notable changes to StackBelay. The format is based on
 
 - **Changes without a rollback point are gated** (#77): updating or
   applying compose changes now fails when the stack's rollback-method
-  chain (issue #76) has no available entry, unless
-  `STACKBELAY_ALLOW_NO_BACKUP` is set. **Action required:** if you change
-  stacks whose chain would run without a rollback point (by default:
-  stacks without a repository), set `STACKBELAY_ALLOW_NO_BACKUP=true` in
-  the manager's environment.
+  chain (issue #76) has no available entry. **Action required:** stacks
+  that should change without a rollback point need `none` checked in
+  their rollback-method list (Settings tab) and
+  `STACKBELAY_ALLOW_NO_BACKUP=true` in the manager's environment.
+  Stacks whose update schedules ran without backup under 0.1 do **not**
+  keep that opt-in: they get the default list `restic,tar` (a tar
+  snapshot — safer, but it costs space and downtime). To continue
+  without a rollback point, set the env var and check `none` yourself.
 
 - **Image path renamed with the GitHub org move** (5dace7d): new images
   are published to `ghcr.io/bit-engineering/stackbelay` instead of
@@ -79,17 +82,21 @@ All notable changes to StackBelay. The format is based on
 
 - **Ephemeral rollback methods for change jobs** (#76): updates and
   compose applies no longer depend on the restic repository alone. Every
-  stack has an ordered rollback-method list (default `restic,none`); at
-  job start the worker walks the chain and the first available entry
-  wins: `restic` (repository reachable), `tar` (a tar.zst snapshot inside
-  the stack directory, deleted after success or a completed rollback), or
-  `none` (continue without — behind `STACKBELAY_ALLOW_NO_BACKUP` and, when
-  it wins the chain, the explicit no-backup confirmation). A repository
-  unreachable at job start no longer fails the change by itself: the next
-  entry wins, loudly logged. After a failed change without rollback, a
-  cancellation or a timeout the tar snapshot is retained as the manual
-  recovery point and refuses further changes until it is recovered or
-  removed.
+  stack has a rollback-method list (default `restic,tar`) — the checked
+  methods in the fixed canonical order `restic → tar → none`. At job
+  start the worker walks the entries available by configuration and
+  runtime; the first tried entry wins: `restic` (repository assigned and
+  reachable; grayed and pre-armed while no repository is assigned, then
+  automatically active), `tar` (a tar.zst snapshot inside the stack
+  directory, deleted after success or a completed rollback), or `none`
+  (continue without — only checkable behind
+  `STACKBELAY_ALLOW_NO_BACKUP`). A repository unreachable at job start no
+  longer fails the change by itself: the next entry wins, with exactly
+  one warning in the job log; the first tried entry winning stays quiet,
+  and entries unavailable by configuration (grayed) are skipped with an
+  info reason. After a failed change without rollback, a cancellation or
+  a timeout the tar snapshot is retained as the manual recovery point
+  and refuses further changes until it is recovered or removed.
 
 - **Workers join the manager's networks** (#72): worker containers
   automatically join all networks of the manager container, so repository

@@ -60,9 +60,10 @@ type composeTab struct {
 	Files   []composeFile
 	Active  string // the Key of the tab shown after a re-render
 	HasRepo bool
-	// ConfirmNoBackup says the apply form needs the explicit no-backup
-	// confirmation: continue-without wins the method chain (issue #77).
-	ConfirmNoBackup bool
+	// WithoutRollback says continue-without wins the stack's method
+	// chain: changes run without a rollback point (standing warning,
+	// issue #76/#77).
+	WithoutRollback bool
 	// NeedsRepo says the method chain needs the stack's repository.
 	NeedsRepo bool
 	// NoBackupMessage is the gate message when the method chain has no
@@ -94,7 +95,7 @@ func (s *Server) loadComposeTab(r *http.Request, st store.Stack) (composeTab, st
 	}
 	page.HasRepo = err == nil
 	sel := st.SelectMethods(page.HasRepo, s.AllowNoBackup)
-	page.ConfirmNoBackup = sel.WonWithoutSnapshot
+	page.WithoutRollback = sel.WonWithoutSnapshot
 	page.NeedsRepo = sel.NeedsRepo()
 	if len(sel.Chain) == 0 {
 		page.NoBackupMessage = gateMessage(sel)
@@ -285,10 +286,6 @@ func (s *Server) applyCompose(w http.ResponseWriter, r *http.Request) {
 		page.Problem = "There are no changes."
 		status = http.StatusOK
 	}
-	if status == 0 && page.ConfirmNoBackup && r.PostFormValue("confirm_no_backup") != "on" {
-		page.Problem = "Confirm that the change is applied without backup and without rollback."
-		status = http.StatusBadRequest
-	}
 	if status != 0 {
 		s.renderCompose(w, r, status, page)
 		return
@@ -331,7 +328,7 @@ func (s *Server) applyCompose(w http.ResponseWriter, r *http.Request) {
 	// One job for all changed files: it checks every base checksum, writes
 	// every file, and starts the stack once (backup and rollback cover the
 	// whole stack directory, .env included).
-	job := store.Job{Type: jobs.TypeComposeApply, Options: store.JobOptions{NoBackup: page.ConfirmNoBackup}}
+	job := store.Job{Type: jobs.TypeComposeApply}
 	var details []string
 	if page.Files[0].Changed {
 		f := page.Files[0]

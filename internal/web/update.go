@@ -102,9 +102,10 @@ type updatePage struct {
 	// stack's rollback-method chain has no entry available by
 	// configuration; empty otherwise.
 	NoBackupMessage string
-	// ConfirmNoBackup says the update form needs the explicit no-backup
-	// confirmation: continue-without wins the method chain (issue #77).
-	ConfirmNoBackup bool
+	// WithoutRollback says continue-without wins the stack's method
+	// chain: changes run without a rollback point (standing warning,
+	// issue #76/#77).
+	WithoutRollback bool
 	// NeedsRepo says the method chain needs the stack's repository.
 	NeedsRepo bool
 	// Unavailable says why jobs cannot be started right now.
@@ -138,7 +139,7 @@ func (s *Server) loadUpdatePage(w http.ResponseWriter, r *http.Request) (updateP
 	if len(sel.Chain) == 0 {
 		page.NoBackupMessage = gateMessage(sel)
 	}
-	page.ConfirmNoBackup = sel.WonWithoutSnapshot
+	page.WithoutRollback = sel.WonWithoutSnapshot
 	page.NeedsRepo = sel.NeedsRepo()
 	return page, st, true
 }
@@ -216,9 +217,9 @@ func (s *Server) runUpdateCheck(r *http.Request, st store.Stack) (string, int) {
 	return "", http.StatusOK
 }
 
-// startUpdate queues an update. When continue-without wins the stack's
-// method chain, the user must explicitly confirm that there is no backup
-// and no rollback (issue #77).
+// startUpdate queues an update. A stack whose method chain has no entry
+// available by configuration is refused with the gate message (issue
+// #76/#77); when continue-without wins the chain the page warns standing.
 func (s *Server) startUpdate(w http.ResponseWriter, r *http.Request) {
 	page, st, ok := s.loadUpdatePage(w, r)
 	if !ok {
@@ -229,16 +230,7 @@ func (s *Server) startUpdate(w http.ResponseWriter, r *http.Request) {
 		s.renderUpdate(w, r, http.StatusBadRequest, page)
 		return
 	}
-	var opts store.JobOptions
-	if page.ConfirmNoBackup {
-		if r.PostFormValue("confirm_no_backup") != "on" {
-			page.Problem = "Confirm that the stack is updated without backup and without rollback."
-			s.renderUpdate(w, r, http.StatusBadRequest, page)
-			return
-		}
-		opts.NoBackup = true
-	}
-	s.submitJob(w, r, st, store.Job{Type: jobs.TypeUpdate, Options: opts},
+	s.submitJob(w, r, st, store.Job{Type: jobs.TypeUpdate},
 		fmt.Sprintf("update, backup: %t", page.HasRepo),
 		page.NeedsRepo)
 }

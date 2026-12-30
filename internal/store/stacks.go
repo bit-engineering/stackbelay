@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -305,7 +306,7 @@ func (s *Store) ForgetStack(ctx context.Context, id int64) error {
 		for _, q := range []string{
 			`DELETE FROM permissions WHERE stack_id = ?`,
 			`DELETE FROM schedules WHERE stack_id = ?`,
-			`UPDATE stacks SET repository_id = NULL, source_host = '', backup_intent = 'required', run_intent = 'always', standby_note = '', rollback_methods = 'restic,none' WHERE id = ?`,
+			`UPDATE stacks SET repository_id = NULL, source_host = '', backup_intent = 'required', run_intent = 'always', standby_note = '', rollback_methods = 'restic,tar' WHERE id = ?`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, id); err != nil {
 				return err
@@ -375,10 +376,15 @@ func (s *Store) SetStackIntent(ctx context.Context, id int64, backup BackupInten
 }
 
 // DefaultRollbackMethods is the rollback-method list of a new stack
-// (issue #76): restic first (today's behavior with a repository), the
-// confirmed no-backup flow as the last resort. Keep in sync with the
-// DEFAULT of migration 0025 and the ForgetStack reset above.
-const DefaultRollbackMethods = "restic,none"
+// (issue #76): restic and tar. tar works without any setup, so every
+// stack has a rollback point from the start; restic is pre-armed (grayed
+// while no repository is assigned) and activates automatically as soon
+// as one is — availability, not the list, decides what runs. reflink
+// slots between restic and tar when it lands (issue #78). continue-
+// without is only checkable behind STACKBELAY_ALLOW_NO_BACKUP (issue
+// #77). Keep in sync with the DEFAULT of migration 0025 and the
+// ForgetStack reset above.
+const DefaultRollbackMethods = "restic,tar"
 
 // Methods parses the stack's stored rollback-method list (issue #76).
 func (st Stack) Methods() []string { return ParseRollbackMethods(st.RollbackMethods) }
@@ -393,6 +399,37 @@ func ParseRollbackMethods(csv string) []string {
 
 // FormatRollbackMethods joins a rollback-method list for storage.
 func FormatRollbackMethods(methods []string) string { return strings.Join(methods, ",") }
+
+// rollbackMethodOrder is the canonical order of the rollback methods
+// (issue #76): a fallback ladder from the best to the last resort —
+// restic (repository snapshot), tar (ephemeral tar.zst copy inside the
+// stack directory), none (continue without a rollback point, DANGEROUS).
+// The list stores only the checked set; the order is fixed and not user
+// data. reflink slots between restic and tar when it lands (issue #78).
+var rollbackMethodOrder = []string{snapshot.MethodRestic, snapshot.MethodTar, snapshot.MethodNone}
+
+// CanonicalRollbackMethods returns the given methods in canonical order
+// (issue #76): known methods in rollbackMethodOrder, unknown ones
+// appended in sorted order (SelectMethods drops them with a reason).
+func CanonicalRollbackMethods(methods []string) []string {
+	remaining := make(map[string]bool, len(methods))
+	for _, m := range methods {
+		remaining[m] = true
+	}
+	var out []string
+	for _, m := range rollbackMethodOrder {
+		if remaining[m] {
+			out = append(out, m)
+			delete(remaining, m)
+		}
+	}
+	var unknown []string
+	for m := range remaining {
+		unknown = append(unknown, m)
+	}
+	sort.Strings(unknown)
+	return append(out, unknown...)
+}
 
 // MethodDrop is a rollback-method list entry that is not available by
 // configuration (issue #76), with the reason.
@@ -409,16 +446,13 @@ type MethodDrop struct {
 type MethodSelection struct {
 	// Chain is the ordered list of entries available by configuration.
 	Chain []string
-	// ReachesNone reports whether the chain can reach continue-without at
-	// runtime: none is in the chain and no tar entry precedes it (tar
-	// always wins when reached; restic entries can fail at runtime).
-	ReachesNone bool
 	// WonWithoutSnapshot reports whether continue-without wins the chain
 	// even when every runtime check succeeds (no restic and no tar entry
-	// before it): such jobs need the explicit no-backup confirmation
-	// (issue #77).
+	// before it): the web shows a standing warning for such stacks and
+	// confirms when an update schedule is saved (issue #77).
 	WonWithoutSnapshot bool
-	// Dropped lists the entries not available by configuration.
+	// Dropped lists the entries not available by configuration; they
+	// travel to the worker in the job spec (jobs.Spec.MethodDrops).
 	Dropped []MethodDrop
 }
 
@@ -437,14 +471,17 @@ func (sel MethodSelection) NeedsRepo() bool {
 }
 
 // SelectMethods evaluates the stack's rollback-method list at
-// configuration level (issues #76/#77). hasRepo reports whether the stack
-// has a repository configured; allowNoBackup is the
-// STACKBELAY_ALLOW_NO_BACKUP gate. "No repository configured" and
-// "repository unreachable" are the same case for restic — the latter is
-// only detectable in the worker at job start.
+// configuration level (issues #76/#77), walked in canonical order
+// (CanonicalRollbackMethods). hasRepo reports whether the stack has a
+// repository configured; allowNoBackup is the STACKBELAY_ALLOW_NO_BACKUP
+// gate. "No repository configured" and "repository unreachable" are the
+// same case for restic — the latter is only detectable in the worker at
+// job start. Entries unavailable by configuration land in Dropped: the
+// worker skips them (info-logged with their reason, not tried and not
+// counted as positions) and names them when no entry wins.
 func (st Stack) SelectMethods(hasRepo, allowNoBackup bool) MethodSelection {
 	var sel MethodSelection
-	for _, m := range st.Methods() {
+	for _, m := range CanonicalRollbackMethods(st.Methods()) {
 		switch m {
 		case snapshot.MethodRestic:
 			if hasRepo {
@@ -459,11 +496,9 @@ func (st Stack) SelectMethods(hasRepo, allowNoBackup bool) MethodSelection {
 				sel.Dropped = append(sel.Dropped, MethodDrop{Method: m, Reason: "STACKBELAY_ALLOW_NO_BACKUP is not set"})
 				continue
 			}
-			if !slices.Contains(sel.Chain, snapshot.MethodTar) {
-				sel.ReachesNone = true
-				if !slices.Contains(sel.Chain, snapshot.MethodRestic) {
-					sel.WonWithoutSnapshot = true
-				}
+			if !slices.Contains(sel.Chain, snapshot.MethodTar) &&
+				!slices.Contains(sel.Chain, snapshot.MethodRestic) {
+				sel.WonWithoutSnapshot = true
 			}
 			sel.Chain = append(sel.Chain, m)
 		default:
@@ -475,7 +510,8 @@ func (st Stack) SelectMethods(hasRepo, allowNoBackup bool) MethodSelection {
 
 // ValidRollbackMethods checks a rollback-method list (issue #76): at least
 // one known method (snapshot.MethodRestic, MethodTar, MethodNone), no
-// duplicates. Order is preserved and meaningful.
+// duplicates. The stored order is canonical (CanonicalRollbackMethods);
+// the order given here does not matter.
 func ValidRollbackMethods(methods []string) error {
 	if len(methods) == 0 {
 		return errors.New("at least one rollback method is required")
@@ -495,16 +531,16 @@ func ValidRollbackMethods(methods []string) error {
 	return nil
 }
 
-// SetRollbackMethods stores the stack's ordered rollback-method list
-// (issue #76). Availability of the methods is decided at job start, not
-// here; "none" additionally requires the issue #77 gate and the explicit
-// no-backup confirmation when the job runs.
+// SetRollbackMethods stores the stack's checked rollback methods
+// (issue #76) in canonical order. Availability of the methods is decided
+// at job start, not here; "none" additionally requires the issue #77
+// gate (STACKBELAY_ALLOW_NO_BACKUP) and is hidden while it is unset.
 func (s *Store) SetRollbackMethods(ctx context.Context, id int64, methods []string) error {
 	if err := ValidRollbackMethods(methods); err != nil {
 		return err
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE stacks SET rollback_methods = ? WHERE id = ?`,
-		FormatRollbackMethods(methods), id)
+		FormatRollbackMethods(CanonicalRollbackMethods(methods)), id)
 	if err != nil {
 		return fmt.Errorf("updating stack %d: %w", id, err)
 	}

@@ -83,7 +83,7 @@ func newEnvWith(t *testing.T, tls, secureCookies bool, configure func(*Server)) 
 		snaps: &fakeRefresher{st: st}, queue: &fakeQueue{st: st}}
 	s := &Server{
 		Store: st, Logger: discard, SessionTTL: time.Hour, SecureCookies: secureCookies,
-		AllowNoBackup: true, // issue #77: test instances allow the no-repo flow; the gate test opts out
+		AllowNoBackup: true, // issue #77: test instances allow continue-without; the gate test opts out
 		Limiter:       &auth.LoginLimiter{Now: e.clock}, Now: e.clock, Snapshots: e.snaps,
 		Jobs: e.queue, JobsDir: t.TempDir(), Location: time.UTC,
 	}

@@ -49,14 +49,16 @@ func TestUpdateSpecRoundTrip(t *testing.T) {
 	}
 }
 
-// Issue #76: a change spec carries the rollback-method chain and, when
-// continue-without wins it, the no-backup confirmation.
+// Issue #76: a change spec carries the rollback-method chain and the
+// entries dropped by configuration.
 func TestUpdateSpecChainRoundTrip(t *testing.T) {
 	for _, want := range []Spec{
 		{ID: testJobID, Type: TypeUpdate, Stack: "web", Methods: []string{snapshot.MethodRestic, snapshot.MethodTar, snapshot.MethodNone}},
+		{ID: testJobID, Type: TypeUpdate, Stack: "web", Methods: []string{snapshot.MethodTar},
+			MethodDrops: []MethodDrop{{Method: snapshot.MethodRestic, Reason: "the stack has no repository configured"}}},
 		{ID: testJobID, Type: TypeComposeApply, Stack: "web", Methods: []string{snapshot.MethodNone}, NoBackup: true,
 			ComposeSHA256: strings.Repeat("a", 64), ComposeBaseSHA256: strings.Repeat("b", 64)},
-		{ID: testJobID, Type: TypeUpdate, Stack: "web", Methods: []string{snapshot.MethodNone}}, // unconfirmed: the worker fails loudly
+		{ID: testJobID, Type: TypeUpdate, Stack: "web", Methods: []string{snapshot.MethodNone}},
 	} {
 		dir := t.TempDir()
 		if err := WriteSpec(dir, want); err != nil {
@@ -197,7 +199,9 @@ func TestReadSpecRejects(t *testing.T) {
 		{"control chars in requester", `{"version":1,"id":"` + testJobID + `","type":"backup","stack":"web","requester":"a\nb"}`},
 		{"invalid rollback method", `{"version":1,"id":"` + testJobID + `","type":"update","stack":"web","methods":["restic","bogus"]}`},
 		{"rollback methods on a backup", `{"version":1,"id":"` + testJobID + `","type":"backup","stack":"web","methods":["restic"]}`},
-		{"no-backup confirmation without none in chain", `{"version":1,"id":"` + testJobID + `","type":"update","stack":"web","methods":["tar"],"no_backup":true}`},
+		{"method both chained and dropped", `{"version":1,"id":"` + testJobID + `","type":"update","stack":"web","methods":["restic"],"method_drops":[{"method":"restic","reason":"x"}]}`},
+		{"drop without reason", `{"version":1,"id":"` + testJobID + `","type":"update","stack":"web","methods":["tar"],"method_drops":[{"method":"restic"}]}`},
+		{"method drops on a backup", `{"version":1,"id":"` + testJobID + `","type":"backup","stack":"web","method_drops":[{"method":"restic","reason":"x"}]}`},
 		{"too large", `{"version":1,"x":"` + strings.Repeat("a", 70<<10) + `"}`},
 	}
 	for _, tt := range tests {

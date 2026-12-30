@@ -10,15 +10,20 @@
 <p class="error">{{.}}</p>
 {{- else}}
 <section>
+  {{- with .NoBackupMessage}}<p class="warning">{{.}}</p>{{- end}}
   <p class="hint">Editing the stack's files: its main compose file and <code>.env</code>, which
     <code>docker compose</code> reads for variable interpolation. A compose file can mount any host path
     and run privileged containers, so this is equivalent to root on the host: only administrators may change it.</p>
   <p class="hint">Applying validates the result with <code>docker compose config</code>, then runs one job for all
     changed files:
-    {{- if .HasRepo}} back up the stack, write the files, start the services that were running (and new ones), and
-    <strong>roll back</strong> to the backup if they do not come up within 5 minutes.
-    {{- else}} write the files and start the services. The stack has no repository: <strong>no backup and no rollback</strong>.
-    {{- end}} A stopped stack only gets the new files.</p>
+    take the rollback point of the stack's rollback-method list (the first available method at job start wins), write
+    the files, start the services that were running (and new ones), and <strong>roll back</strong> to the snapshot if
+    they do not come up within 5 minutes — unless the winning method is <code>none</code> (continue without).
+    A stopped stack only gets the new files.</p>
+    {{- if .WithoutRollback}}
+  <p class="warning">This stack's rollback-method list runs changes <strong>without a rollback point</strong>
+    (continue-without wins the chain): a failed change is not rolled back and leaves the stack as it is.</p>
+    {{- end}}
   {{- with .Problem}}<p class="error" role="alert">{{.}}</p>{{end}}
   <form method="post" action="/stacks/{{.Stack.Name}}/compose" data-busy="Validating…">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
@@ -47,10 +52,6 @@
 {{$f.Content}}</textarea>
       {{- end}}
     </div>
-    {{- end}}
-    {{- if .ConfirmNoBackup}}
-    <label class="check"><input type="checkbox" name="confirm_no_backup" required>
-      I understand: no backup and no rollback.</label>
     {{- end}}
     <div><button type="submit"{{if .JobsUnavailable}} disabled{{end}}>Validate and apply</button></div>
     {{- with .JobsUnavailable}}<p class="hint">{{.}}</p>{{end}}

@@ -30,38 +30,54 @@ compose file) or *pinned* (started by digest after a pinned restore).
 
 ## Rollback methods
 
-Every stack has an ordered rollback-method list (default `restic,none`).
-At job start the worker walks the chain and the first **available** entry
-wins — availability is re-checked at job start, not only when the list
-was edited:
+Every stack has a rollback-method list (default `restic,tar`): the
+**checked** methods, in the fixed canonical order `restic → tar → none`
+(the order is not editable — it is a fallback ladder from the best to the
+last resort). At job start the worker walks the entries **available** by
+configuration and runtime; the first **tried** entry wins:
 
-- `restic` — available when the stack's repository is reachable. "No
+- `restic` — available when the stack has a repository assigned and it is
+  reachable. While no repository is assigned the entry is grayed
+  (pre-armed): it activates automatically as soon as one is. "No
   repository configured" and "repository unreachable" are the same case:
-  the entry is skipped and the next one wins, loudly logged in the job.
+  the entry is skipped and the next one wins.
 - `tar` — always available: a tar.zst snapshot inside the stack directory
   (`.stackbelay-snapshot/`), deleted after a success or a completed
   rollback. After a failed change without rollback, a cancellation or a
   timeout it is **retained as the manual recovery point** — and refuses
   further changes until it is recovered or removed.
-- `none` — continue without a rollback point. Only behind
-  `STACKBELAY_ALLOW_NO_BACKUP` (issue #77); when it wins the chain, the
-  explicit confirmation "no backup and no rollback" is required per job
-  (or when a schedule is created). Reached after an earlier entry failed
-  at runtime, it continues without that confirmation — loudly logged.
+- `none` — continue without a rollback point. Only checkable behind
+  `STACKBELAY_ALLOW_NO_BACKUP` (issue #77); while the env is unset the
+  entry is hidden (or grayed when checked) and dropped from the chain.
+
+Logging follows the tried position (issue #76): the first tried entry
+winning is the standing configuration — recorded in the job log at info,
+no alarm. A later tried entry winning means an earlier tried entry failed
+at runtime (e.g. the repository unreachable) — exactly **one warning**
+with the reasons. Entries unavailable by configuration (grayed) are not
+tried and do not count: they are info-logged with their reason. When no
+entry wins, the job fails before anything changes — error log and
+notification, naming every reason including the grayed entries.
 
 A change job whose chain has no available entry fails before anything
-changes. If the new version fails and the chain ran `none`, the stack
-stays as it is: starting the old images could be wrong after the new
-version migrated its data.
+changes — check a method in the stack's settings. If the new version
+fails and the chain ran `none`, the stack stays as it is: starting the
+old images could be wrong after the new version migrated its data.
+
+Upgrade from 0.1: every stack gets the default list `restic,tar` — a tar
+snapshot from the start, restic automatically once a repository is
+assigned. Schedules that ran without backup under 0.1 get that default
+too (safer, but the tar snapshot costs space and downtime); admins who
+want to continue without a rollback point set
+`STACKBELAY_ALLOW_NO_BACKUP` and check `none` themselves.
 
 Locally built images are not rebuilt.
 
 ## Schedules
 
 Update schedules are set on the stack's Settings tab, next to the backup
-schedules. When continue-without wins the stack's method chain, the
-confirmation "no backup and no rollback" is given when the schedule is
-created (and requires `STACKBELAY_ALLOW_NO_BACKUP`, issue #77).
+schedules. They use the stack's rollback-method list like a manual
+update; when continue-without wins the chain the form warns standing.
 
 ## Private registries
 

@@ -105,8 +105,7 @@
       <tr>
         <td><code>{{.CronExpr}}</code>{{if not .Enabled}} <span class="badge">disabled</span>{{end}}</td>
         <td>{{if eq .Type "update"}}Update{{else}}Backup{{end}}</td>
-        <td>{{if and (eq .Type "update") .NoBackup}}<strong>without backup and rollback</strong> while the stack has no repository
-          {{- else}}<span class="muted">–</span>{{end}}</td>
+        <td><span class="muted">–</span></td>
         <td>{{if .Next.IsZero}}<span class="muted">—</span>{{else}}{{when .Next}}{{end}}</td>
         <td class="actions">
           <form method="post" action="/stacks/{{$.Data.Stack.Name}}/schedules/{{.ID}}/enabled" class="inline">
@@ -134,7 +133,7 @@
 
   {{- /* data-confirm-when: static/forms.js asks only for update schedules. */}}
   <form method="post" action="/stacks/{{.Stack.Name}}/schedules" class="card wide" autocomplete="off"
-        {{- if .ScheduleConfirmNoBackup}} data-confirm="Schedule updates of {{.Stack.Name}} without backup and without rollback? A failed update is not rolled back and leaves the stack as it is." data-confirm-when="job_type=update"{{end}}>
+        {{- if .ScheduleWithoutRollback}} data-confirm="Schedule updates of {{.Stack.Name}} without a rollback point? A failed update is not rolled back and leaves the stack as it is." data-confirm-when="job_type=update"{{end}}>
     <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
     <label>Cron expression
       <input name="cron_expr" required maxlength="100" spellcheck="false" placeholder="0 3 * * *"
@@ -148,20 +147,15 @@
       <label class="check"><input type="radio" name="job_type" value="backup"{{if not .NewSchedule.Update}} checked{{end}}>
         Backup</label>
       <label class="check"><input type="radio" name="job_type" value="update"{{if .NewSchedule.Update}} checked{{end}}>
-        Update (with backup and automatic rollback)</label>
+        Update (with the rollback point of the stack's method list)</label>
       <p class="hint">A scheduled update pulls the images of the running services and only continues if one of them is
-        new (or runs a version pinned by a restore): then it backs up, recreates and verifies the services and rolls back
-        if they do not come up. It needs a running stack; without repository it runs without backup and without
-        rollback, which you have to confirm below.</p>
+        new (or runs a version pinned by a restore): then it takes the rollback point of the stack's rollback-method
+        list, recreates and verifies the services and rolls back if they do not come up. It needs a running stack.</p>
     </fieldset>
-    {{- if not .Repo.Exists}}
-    <p class="warning">This stack has no repository. A scheduled update then runs <strong>without backup and without
-      rollback</strong>: a failed update leaves the stack as it is, not even the old images are started. Snapshot and
-      rollback options are ignored. Once the stack has a repository, its updates are backed up again.</p>
-    {{- end}}
-    {{- if .ScheduleConfirmNoBackup}}
-    <label class="check"><input type="checkbox" name="confirm_no_backup"{{if .NewSchedule.ConfirmNoBackup}} checked{{end}}>
-      Updates: I understand: no backup and no rollback.</label>
+    {{- if .ScheduleWithoutRollback}}
+    <p class="warning">This stack's rollback-method list runs updates <strong>without a rollback point</strong>
+      (continue-without wins the chain): a failed update leaves the stack as it is, not even the old images are
+      started.</p>
     {{- end}}
     <div><button type="submit">Add schedule</button></div>
   </form>

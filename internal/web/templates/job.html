@@ -94,7 +94,6 @@
         {{- if .NoStart}}, stack not started afterwards{{end}}{{if .PinImages}}, image versions pinned{{if .TagFallback}} (tags where a version is gone){{end}}{{end}}</td></tr>{{end}}
       {{- if .ComposeFile}}<tr><th>Compose file</th><td><code>{{.ComposeFile}}</code>, new content <code>{{printf "%.12s" .ComposeSHA256}}</code> (SHA-256); the replaced file is kept in the job directory as <code>compose.previous</code></td></tr>{{end}}
       {{- if .EnvSHA256}}<tr><th>.env</th><td>new content <code>{{printf "%.12s" .EnvSHA256}}</code> (SHA-256){{if .EnvBaseSHA256}}; the replaced file is kept in the job directory as <code>env.previous</code>{{else}}; the file did not exist and was created{{end}}</td></tr>{{end}}
-      {{- if .NoBackup}}<tr><th>Options</th><td>without backup if the stack has no repository: no rollback on failure</td></tr>{{end}}
       {{- end}}
       {{- with .Job.Snapshot}}<tr><th>Snapshot</th><td><code>{{printf "%.8s" .}}</code></td></tr>{{end}}
       {{- with .Job.Result.PreStopSnapshot}}<tr><th>Pre-stop snapshot</th><td><code>{{printf "%.8s" .}}</code></td></tr>{{end}}

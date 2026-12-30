@@ -13,24 +13,23 @@ import (
 
 func TestUpdateOptionsMethods(t *testing.T) {
 	// Issue #76: Methods wins; empty Methods derives a single-entry chain
-	// from Backup (the manual worker command is itself the confirmation).
+	// from Backup (the manual worker commands).
 	for _, tc := range []struct {
 		opts      UpdateOptions
 		wantChain []string
-		wantConf  bool
 	}{
-		{UpdateOptions{}, []string{snapshot.MethodNone}, true},
-		{UpdateOptions{Backup: true}, []string{snapshot.MethodRestic}, false},
-		{UpdateOptions{Backup: false}, []string{snapshot.MethodNone}, true},
-		{UpdateOptions{Methods: []string{snapshot.MethodTar}}, []string{snapshot.MethodTar}, false},
-		{UpdateOptions{Backup: true, Methods: []string{snapshot.MethodTar}}, []string{snapshot.MethodTar}, false},
-		{UpdateOptions{Methods: []string{snapshot.MethodRestic, snapshot.MethodNone}, NoBackup: true},
-			[]string{snapshot.MethodRestic, snapshot.MethodNone}, true},
-		{UpdateOptions{Methods: []string{snapshot.MethodNone}}, []string{snapshot.MethodNone}, false},
+		{UpdateOptions{}, []string{snapshot.MethodNone}},
+		{UpdateOptions{Backup: true}, []string{snapshot.MethodRestic}},
+		{UpdateOptions{Backup: false}, []string{snapshot.MethodNone}},
+		{UpdateOptions{Methods: []string{snapshot.MethodTar}}, []string{snapshot.MethodTar}},
+		{UpdateOptions{Backup: true, Methods: []string{snapshot.MethodTar}}, []string{snapshot.MethodTar}},
+		{UpdateOptions{Methods: []string{snapshot.MethodRestic, snapshot.MethodNone}},
+			[]string{snapshot.MethodRestic, snapshot.MethodNone}},
+		{UpdateOptions{Methods: []string{snapshot.MethodNone}}, []string{snapshot.MethodNone}},
 	} {
-		chain, conf := tc.opts.methods()
-		if !reflect.DeepEqual(chain, tc.wantChain) || conf != tc.wantConf {
-			t.Errorf("UpdateOptions%+v.methods() = %v, %t; want %v, %t", tc.opts, chain, conf, tc.wantChain, tc.wantConf)
+		chain := tc.opts.methods()
+		if !reflect.DeepEqual(chain, tc.wantChain) {
+			t.Errorf("UpdateOptions%+v.methods() = %v; want %v", tc.opts, chain, tc.wantChain)
 		}
 	}
 }
@@ -103,16 +102,16 @@ func TestUpdate(t *testing.T) {
 			wantErr:   "stopping stack",
 		},
 		{
-			name:      "up fails without repository: no rollback, old version not started",
+			name:      "up fails with continue-without: no rollback, old version not started",
 			setup:     func(e *env) { e.docker.upFailures = 1 },
 			wantCalls: []string{svcs, pull, cmp, stop, up},
-			wantErr:   "not rolled back (no repository)",
+			wantErr:   "not rolled back (continue-without)",
 		},
 		{
-			name:      "unhealthy without repository: no rollback",
+			name:      "unhealthy with continue-without: no rollback",
 			setup:     func(e *env) { e.docker.failOn["WaitHealthy"] = errBoom },
 			wantCalls: []string{svcs, pull, cmp, stop, up, healthy},
-			wantErr:   "not rolled back (no repository)",
+			wantErr:   "not rolled back (continue-without)",
 		},
 		{
 			// The running image changed (pulled now or by another stack's

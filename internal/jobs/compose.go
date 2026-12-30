@@ -34,11 +34,11 @@ type ComposeApplyOptions struct {
 	// not exist then: the job creates it and fails if it exists by now.
 	EnvContent    []byte
 	EnvBaseSHA256 string
-	// Backup, NoBackup, Methods and CarryOver: see UpdateOptions.
-	Backup    bool
-	NoBackup  bool
-	Methods   []string
-	CarryOver string
+	// Backup, Methods, MethodDrops and CarryOver: see UpdateOptions.
+	Backup      bool
+	Methods     []string
+	MethodDrops []MethodDrop
+	CarryOver   string
 	// PreviousCopy, if set, is where the current compose file is saved
 	// before it is replaced (the job directory), for a manual revert.
 	PreviousCopy string
@@ -48,17 +48,17 @@ type ComposeApplyOptions struct {
 	EnvPreviousCopy string
 }
 
-// methods returns the rollback-method chain and the no-backup
-// confirmation, deriving a single-entry chain from Backup when Methods is
-// empty (issue #76); see UpdateOptions.methods.
-func (o ComposeApplyOptions) methods() ([]string, bool) {
+// methods returns the rollback-method chain, deriving a single-entry
+// chain from Backup when Methods is empty (issue #76); see
+// UpdateOptions.methods.
+func (o ComposeApplyOptions) methods() []string {
 	if len(o.Methods) > 0 {
-		return o.Methods, o.NoBackup
+		return o.Methods
 	}
 	if o.Backup {
-		return []string{snapshot.MethodRestic}, false
+		return []string{snapshot.MethodRestic}
 	}
-	return []string{snapshot.MethodNone}, true
+	return []string{snapshot.MethodNone}
 }
 
 // SHA256Hex returns the SHA-256 of b as lowercase hex.
@@ -93,9 +93,9 @@ func (p *Pipeline) ComposeApply(ctx context.Context, stack stacks.Stack, opts Co
 	// to restore them when a write fails.
 	var curCompose, curEnv []byte
 	var envExisted bool
-	methods, noBackup := opts.methods()
+	methods := opts.methods()
 	return p.runChange(ctx, stack, change{
-		name: "compose-apply", methods: methods, noBackup: noBackup, carryOver: opts.CarryOver,
+		name: "compose-apply", methods: methods, drops: opts.MethodDrops, carryOver: opts.CarryOver,
 		prepare: func(context.Context, []docker.ServiceState, []string) error {
 			if opts.Content != nil {
 				current, err := os.ReadFile(stack.ComposeFile)

@@ -39,8 +39,8 @@ func TestUpdateJob(t *testing.T) {
 	}
 	r = e.do(carol, http.MethodGet, "/stacks/web/update", nil, nil)
 	expect(t, r, http.StatusOK, "")
-	for _, want := range []string{"<h1>Update web</h1>", "rolled back", "a snapshot while it runs",
-		"restores the final snapshot taken just before the update in place", "No update check since the manager started"} {
+	for _, want := range []string{"<h1>Update web</h1>", "rolled back", "rollback-method list",
+		"No update check since the manager started"} {
 		if !strings.Contains(r.body, want) {
 			t.Errorf("update page lacks %s", want)
 		}
@@ -58,7 +58,7 @@ func TestUpdateJob(t *testing.T) {
 	}
 	id := strings.TrimPrefix(r.location, jobLocation)
 	j, err := e.st.JobByID(ctx, id)
-	if err != nil || j.Type != jobs.TypeUpdate || j.Options.NoBackup || j.Requester != "carol" {
+	if err != nil || j.Type != jobs.TypeUpdate || j.Requester != "carol" {
 		t.Fatalf("job: %+v %v", j, err)
 	}
 	if r := e.do(alice, http.MethodGet, "/jobs/"+id, nil, nil); strings.Contains(r.body, "/cancel") {
@@ -79,24 +79,50 @@ func TestUpdateJob(t *testing.T) {
 		t.Fatalf("rolled-back job page:\n%s", r.body)
 	}
 
-	// Without repository (db, admin): warning, explicit confirmation required.
+	// Without repository (db, admin) and only restic in the list: the
+	// chain is empty — the page shows the gate message instead of the
+	// form, naming the unavailable entry.
+	db, _ := e.st.StackByName(ctx, "db")
+	if err := e.st.SetRollbackMethods(ctx, db.ID, []string{"restic"}); err != nil {
+		t.Fatal(err)
+	}
 	r = e.get("/stacks/db/update")
-	if !strings.Contains(r.body, "not rolled back") || !strings.Contains(r.body, `name="confirm_no_backup"`) ||
-		!strings.Contains(r.body, `data-confirm="Update db without backup and without rollback?`) {
-		t.Fatalf("update page without repository:\n%s", r.body)
+	if !strings.Contains(r.body, "no rollback method available") || !strings.Contains(r.body, "no repository configured") ||
+		strings.Contains(r.body, "Update now") {
+		t.Fatalf("update page without repository and restic only:\n%s", r.body)
 	}
 	adminToken := e.csrf("/stacks/db/update")
 	r = e.post("/stacks/db/update", url.Values{"csrf_token": {adminToken}})
-	if r.status != http.StatusBadRequest || !strings.Contains(r.body, "Confirm that") {
-		t.Fatalf("unconfirmed: %d", r.status)
+	if r.status != http.StatusBadRequest || !strings.Contains(r.body, "no rollback method available") {
+		t.Fatalf("gated update: %d", r.status)
 	}
-	r = e.post("/stacks/db/update", url.Values{"csrf_token": {adminToken}, "confirm_no_backup": {"on"}, "rollback": {"in-place"}})
+
+	// The default list ('restic,tar') without a repository: restic is
+	// grayed, tar runs — the page offers the update.
+	if err := e.st.SetRollbackMethods(ctx, db.ID, []string{"restic", "tar"}); err != nil {
+		t.Fatal(err)
+	}
+	r = e.get("/stacks/db/update")
+	if !strings.Contains(r.body, "Update now") || strings.Contains(r.body, "no rollback method available") {
+		t.Fatalf("update page with the default list:\n%s", r.body)
+	}
+
+	// With continue-without in the list (env gate open): the page warns
+	// standing — no per-job confirmation dialog (issue #76).
+	if err := e.st.SetRollbackMethods(ctx, db.ID, []string{"none"}); err != nil {
+		t.Fatal(err)
+	}
+	r = e.get("/stacks/db/update")
+	if !strings.Contains(r.body, "without a rollback point") || strings.Contains(r.body, "data-confirm") {
+		t.Fatalf("update page with continue-without:\n%s", r.body)
+	}
+	r = e.post("/stacks/db/update", url.Values{"csrf_token": {adminToken}})
 	if r.status != http.StatusSeeOther {
-		t.Fatalf("confirmed: %d %s", r.status, r.body)
+		t.Fatalf("update with continue-without: %d %s", r.status, r.body)
 	}
 	j, err = e.st.JobByID(ctx, strings.TrimPrefix(r.location, jobLocation))
-	if err != nil || j.Type != jobs.TypeUpdate || !j.Options.NoBackup {
-		t.Fatalf("job without backup: %+v %v", j, err)
+	if err != nil || j.Type != jobs.TypeUpdate {
+		t.Fatalf("job without rollback point: %+v %v", j, err)
 	}
 
 	if n := auditActions(t, e.st)["job.create"]; n != 2 {
@@ -104,19 +130,22 @@ func TestUpdateJob(t *testing.T) {
 	}
 }
 
-// Issue #77: without STACKBELAY_ALLOW_NO_BACKUP a stack without repository
-// cannot be updated — the page and the POST name the env var, and no
-// confirmation checkbox is offered.
+// Issue #77: without STACKBELAY_ALLOW_NO_BACKUP a continue-without entry
+// is unavailable — with only continue-without in the list the chain is
+// empty: the page and the POST name the env var.
 func TestUpdateNoBackupGate(t *testing.T) {
 	e, _, _ := setupJobsEnv(t)
 	e.server.AllowNoBackup = false
-	r := e.get("/stacks/db/update") // db has no repository
-	if r.status != http.StatusOK || !strings.Contains(r.body, "STACKBELAY_ALLOW_NO_BACKUP") ||
-		strings.Contains(r.body, `name="confirm_no_backup"`) {
+	db, _ := e.st.StackByName(context.Background(), "db") // no repository
+	if err := e.st.SetRollbackMethods(context.Background(), db.ID, []string{"none"}); err != nil {
+		t.Fatal(err)
+	}
+	r := e.get("/stacks/db/update")
+	if r.status != http.StatusOK || !strings.Contains(r.body, "STACKBELAY_ALLOW_NO_BACKUP") {
 		t.Fatalf("gated update page: %d\n%s", r.status, r.body)
 	}
 	token := e.csrf("/stacks/db/update")
-	r = e.post("/stacks/db/update", url.Values{"csrf_token": {token}, "confirm_no_backup": {"on"}})
+	r = e.post("/stacks/db/update", url.Values{"csrf_token": {token}})
 	if r.status != http.StatusBadRequest || !strings.Contains(r.body, "STACKBELAY_ALLOW_NO_BACKUP") {
 		t.Fatalf("gated update post: %d %s", r.status, r.body)
 	}

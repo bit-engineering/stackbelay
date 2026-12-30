@@ -24,10 +24,6 @@
     {{- if not $.Data.NoBackupMessage}}
     <form method="post" action="/stacks/{{$.Data.Stack.Name}}/update">
       <input type="hidden" name="csrf_token" value="{{$.Data.CSRF}}">
-      {{- if $.Data.ConfirmNoBackup}}
-      <label class="check"><input type="checkbox" name="confirm_no_backup" required>
-        I understand: no backup and no rollback.</label>
-      {{- end}}
       <button type="submit"{{if $.Data.Unavailable}} disabled{{end}}>Unpin now</button>
     </form>
     {{- else}}
@@ -50,39 +46,27 @@
       <li>Pull the images (<code>docker compose pull</code>) while the stack keeps running. If that fails, nothing is changed.
         If every running service already runs the newest image of its tag, the update ends here: nothing is backed up,
         stopped or recreated (a version pinned by a restore counts as new: the update switches it back to the tag).</li>
-      {{- if .HasRepo}}
-      <li>Back up the stack: a snapshot while it runs (optional), then stop it and take the final snapshot.</li>
-      {{- else}}
-      <li>Stop the stack. <strong>No backup is taken</strong>: the stack has no repository.</li>
-      {{- end}}
+      <li>Take the rollback point of the stack's rollback-method list: the first available method at job start wins
+        (<code>restic</code>: a snapshot while running, then stop and the final snapshot; <code>tar</code>: stop and a
+        tar.zst snapshot inside the stack directory; <code>none</code>: continue without a rollback point).</li>
       <li>Recreate the services with the new images (<code>docker compose up</code>) and wait up to 5 minutes until they
         run and, if they have a healthcheck, are healthy.</li>
     </ol>
-    {{- if .HasRepo}}
-    <p>If the services do not come up, the update is <strong>rolled back</strong>: the final snapshot is restored and the
-      stack starts with the image versions it had before.</p>
-    {{- else}}
-    <p class="warning">Without repository a failed update is <strong>not rolled back</strong>. The stack is left as it is,
-      not even the old images are started (a new version may already have converted data, which the old one could
-      damage). Configure a repository to update with backup and rollback.</p>
+    <p>If the services do not come up and the winning method took a snapshot, the update is <strong>rolled back</strong>:
+      the snapshot is restored and the stack starts with the image versions it had before. With
+      <code>none</code> there is no rollback: the stack is left as it is, not even the old images are started (a new
+      version may already have converted data, which the old one could damage).</p>
+    {{- if .WithoutRollback}}
+    <p class="warning">This stack's rollback-method list runs changes <strong>without a rollback point</strong>
+      (continue-without wins the chain): a failed update is not rolled back and leaves the stack as it is.</p>
     {{- end}}
     <p class="hint">Services built locally (<code>build:</code>) are not pulled. The stack must be running: an update only
       recreates running services.</p>
   </div>
 
-  <form method="post" action="/stacks/{{.Stack.Name}}/update" class="card wide"
-        {{- if .ConfirmNoBackup}} data-confirm="Update {{.Stack.Name}} without backup and without rollback? A failed update is not rolled back and leaves the stack as it is."{{end}}>
+  <form method="post" action="/stacks/{{.Stack.Name}}/update" class="card wide">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
     {{- with .Problem}}<p class="error" role="alert">{{.}}</p>{{end}}
-    {{- if .HasRepo}}
-    <p class="hint">The stack is backed up first: a snapshot while it runs, then a final one with it stopped (only the
-      changes in between, so the downtime is short). A rollback restores the final snapshot taken just before the update in place: only the files that
-      changed since then are rewritten.</p>
-    {{- end}}
-    {{- if .ConfirmNoBackup}}
-    <label class="check"><input type="checkbox" name="confirm_no_backup" required>
-      I understand: no backup and no rollback.</label>
-    {{- end}}
     <div><button type="submit"{{if .Unavailable}} disabled{{end}}>Update now</button></div>
     {{- with .Unavailable}}<p class="hint">{{.}}</p>{{end}}
   </form>

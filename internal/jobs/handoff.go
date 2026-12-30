@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -117,6 +116,17 @@ var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // ValidJobID reports whether id is a well-formed job id.
 func ValidJobID(id string) bool { return jobIDPattern.MatchString(id) }
 
+// MethodDrop is a rollback-method list entry the manager marked as
+// unavailable by configuration (issue #76/#77), with the reason: restic
+// without a repository, continue-without without
+// STACKBELAY_ALLOW_NO_BACKUP, unknown methods. It travels in the job
+// spec (Spec.MethodDrops) so the worker can skip the entry with the
+// reason in the job log.
+type MethodDrop struct {
+	Method string `json:"method"`
+	Reason string `json:"reason"`
+}
+
 // Spec describes one job. It contains no credentials: those reach the
 // worker as environment variables of its container.
 type Spec struct {
@@ -142,20 +152,25 @@ type Spec struct {
 	// the stack directory (e.g. "data/jobs"). See RestoreOptions.CarryOver.
 	CarryOverJobs string `json:"carry_over_jobs,omitempty"`
 
-	// Update options. NoBackup is the explicit confirmation that the job
-	// may run without a rollback point when continue-without wins the
-	// method chain (issue #77): the manager sets it only behind
-	// STACKBELAY_ALLOW_NO_BACKUP and the per-job confirmation, so missing
-	// repository settings in the worker can never silently turn off the
-	// backup of an update.
+	// NoBackup is obsolete (issue #76/#77): the per-job no-backup
+	// confirmation was replaced by the stack's rollback-method list. The
+	// field is still accepted so job directories written by older versions
+	// can be read (strict decoding); it is only used to derive the chain
+	// of specs written before issue #76 (empty Methods).
 	NoBackup bool `json:"no_backup,omitempty"`
 	// Methods is the ordered rollback-method chain (issue #76): the
 	// manager's configuration-level selection from the stack's list
-	// (snapshot.MethodRestic, MethodTar, MethodNone). The worker walks it
-	// at job start and re-checks availability itself (repository
-	// reachability for restic). Empty means a single restic entry, or none
-	// when NoBackup is set (specs written before issue #76).
+	// (snapshot.MethodRestic, MethodTar, MethodNone), in canonical order.
+	// The worker walks it at job start and re-checks availability itself
+	// (repository reachability for restic). Empty means a single restic
+	// entry, or none when NoBackup is set (specs written before issue #76).
 	Methods []string `json:"methods,omitempty"`
+	// MethodDrops lists the entries of the stack's rollback-method list
+	// that are unavailable by configuration (issue #76/#77). The worker
+	// skips them in the walk — info-logged with their reason, not tried
+	// and not counted as positions — and names them in the error when no
+	// entry wins.
+	MethodDrops []MethodDrop `json:"method_drops,omitempty"`
 	// ObsoleteOnlyIfNew is ignored: every update skips when there is no
 	// new image (issue #41). It is still accepted so that job directories
 	// written by older versions can be read (strict decoding) when the
@@ -212,6 +227,21 @@ func (s Spec) Validate() error {
 	if len(s.Methods) > 0 && s.Type != TypeUpdate && s.Type != TypeComposeApply {
 		return fmt.Errorf("rollback methods set on a job of type %s", s.Type)
 	}
+	inChain := make(map[string]bool, len(s.Methods))
+	for _, m := range s.Methods {
+		inChain[m] = true
+	}
+	for _, d := range s.MethodDrops {
+		if d.Method == "" || d.Reason == "" {
+			return errors.New("rollback method drop without method or reason")
+		}
+		if inChain[d.Method] {
+			return fmt.Errorf("rollback method %q both in the chain and dropped", truncate(d.Method))
+		}
+	}
+	if len(s.MethodDrops) > 0 && s.Type != TypeUpdate && s.Type != TypeComposeApply {
+		return fmt.Errorf("rollback method drops set on a job of type %s", s.Type)
+	}
 	if s.Import && s.CarryOverJobs != "" {
 		return errors.New("an import restores into a new directory: no carry-over option")
 	}
@@ -253,11 +283,6 @@ func (s Spec) Validate() error {
 		}
 		if s.CarryOverJobs != "" && !ValidCarryOver(s.CarryOverJobs) {
 			return fmt.Errorf("invalid carry-over directory %q", truncate(s.CarryOverJobs))
-		}
-		// The no-backup confirmation only makes sense when the chain can
-		// reach continue-without (issue #77).
-		if s.NoBackup && len(s.Methods) > 0 && !slices.Contains(s.Methods, snapshot.MethodNone) {
-			return errors.New("no-backup confirmation without continue-without in the method chain")
 		}
 		if s.Type == TypeComposeApply {
 			if err := validateComposeApplyFiles(s); err != nil {

@@ -16,7 +16,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bit-engineering/stackbelay/internal/jobs"
 	"github.com/bit-engineering/stackbelay/internal/secrets"
 
 	// Registers the pure-Go "sqlite" driver with database/sql. A blank
@@ -182,11 +181,11 @@ func (s *Store) inTx(ctx context.Context, fn func(*sql.Tx) error) error {
 // ErrNotFound is returned when a requested row does not exist.
 var ErrNotFound = errors.New("not found")
 
-// ErrNoRollbackMethod and ErrNoAvailableMethod alias the jobs package
-// errors (issues #76/#77) so the web and dispatch layers can reference
-// them as store errors; the jobs package cannot import the store.
-var ErrNoRollbackMethod = jobs.ErrNoRollbackMethod
-var ErrNoAvailableMethod = jobs.ErrNoAvailableMethod
+// ErrNoRollbackMethod gates change jobs whose rollback-method chain
+// (issue #76) has no entry available by configuration: they fail before
+// anything changes until a method is added to the stack's list (continue-
+// without additionally requires STACKBELAY_ALLOW_NO_BACKUP, issue #77).
+var ErrNoRollbackMethod = errors.New("no rollback method available: add one in the stack's rollback-method list (Settings tab); continue-without additionally requires STACKBELAY_ALLOW_NO_BACKUP")
 
 func formatTime(t time.Time) string { return t.UTC().Format(timeFormat) }
 

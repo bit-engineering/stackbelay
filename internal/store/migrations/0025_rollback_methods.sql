@@ -1,15 +1,26 @@
--- Per-stack rollback-method list (issue #76): the ordered methods a change
--- job (update, compose apply) tries for its ephemeral rollback point; at
--- job start the first available method wins.
+-- Per-stack rollback-method list (issue #76): the checked rollback
+-- methods a change job (update, compose apply) tries for its ephemeral
+-- rollback point, in the fixed canonical order restic -> tar -> none
+-- (reflink slots between restic and tar, issue #78). At job start the
+-- worker walks the entries available by configuration and runtime; the
+-- first tried entry wins (Pipeline.resolveMethod in internal/jobs).
 --
--- Comma-separated method names in list order: 'restic' (snapshot of the
--- configured repository), 'tar' (tar.zst copy inside the stack directory,
--- engine in internal/snapshot), 'none' (continue without, DANGEROUS:
--- gated by STACKBELAY_ALLOW_NO_BACKUP, issue #77, and the explicit
--- no-backup confirmation — reaching 'none' without that confirmation
--- fails loudly instead of continuing silently).
+-- Comma-separated method names: 'restic' (snapshot of the configured
+-- repository; grayed while no repository is assigned, then automatically
+-- active), 'tar' (tar.zst copy inside the stack directory, engine in
+-- internal/snapshot), 'none' (continue without a rollback point,
+-- DANGEROUS: only checkable behind STACKBELAY_ALLOW_NO_BACKUP, issue
+-- #77, and hidden while it is unset).
 --
--- The default keeps today's behavior: restic first, the confirmed
--- no-backup flow last. Keep in sync with store.DefaultRollbackMethods and
--- the ForgetStack reset in stacks.go.
-ALTER TABLE stacks ADD COLUMN rollback_methods TEXT NOT NULL DEFAULT 'restic,none';
+-- The default 'restic,tar' gives every stack a rollback point from the
+-- start: tar works without any setup, restic is pre-armed and activates
+-- as soon as a repository is assigned. Keep in sync with
+-- store.DefaultRollbackMethods and the ForgetStack reset in stacks.go.
+ALTER TABLE stacks ADD COLUMN rollback_methods TEXT NOT NULL DEFAULT 'restic,tar';
+
+-- The opt-in now lives in the rollback-method list; the column is
+-- obsolete. Schedules that ran without backup under 0.1 get the default
+-- list (a tar snapshot, restic once a repository is assigned) — admins
+-- re-enable continue-without themselves behind STACKBELAY_ALLOW_NO_BACKUP
+-- (see the CHANGELOG upgrade notes).
+ALTER TABLE schedules DROP COLUMN no_backup;
