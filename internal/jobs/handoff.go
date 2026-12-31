@@ -110,9 +110,6 @@ func (s State) Final() bool {
 // jobIDPattern matches a ULID (Crockford base32, 26 characters).
 var jobIDPattern = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{26}$`)
 
-// sha256Pattern matches a SHA-256 in lowercase hex.
-var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
 // ValidJobID reports whether id is a well-formed job id.
 func ValidJobID(id string) bool { return jobIDPattern.MatchString(id) }
 
@@ -316,11 +313,11 @@ func validateComposeApplyFiles(s Spec) error {
 	switch {
 	case !compose && !env:
 		return errors.New("a compose-apply without any file")
-	case compose && (!sha256Pattern.MatchString(s.ComposeSHA256) || !sha256Pattern.MatchString(s.ComposeBaseSHA256)):
+	case compose && (!sha256HexPattern.MatchString(s.ComposeSHA256) || !sha256HexPattern.MatchString(s.ComposeBaseSHA256)):
 		return errors.New("invalid compose checksums")
-	case env && !sha256Pattern.MatchString(s.EnvSHA256):
+	case env && !sha256HexPattern.MatchString(s.EnvSHA256):
 		return errors.New("invalid env checksum")
-	case env && s.EnvBaseSHA256 != "" && !sha256Pattern.MatchString(s.EnvBaseSHA256):
+	case env && s.EnvBaseSHA256 != "" && !sha256HexPattern.MatchString(s.EnvBaseSHA256):
 		return errors.New("invalid env base checksum")
 	}
 	return nil
