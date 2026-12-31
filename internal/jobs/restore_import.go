@@ -39,22 +39,23 @@ func (p *Pipeline) Import(ctx context.Context, target stacks.Stack, opts Restore
 	if err := p.createImportDir(log, target.Dir, snap.Hostname); err != nil {
 		return res, err
 	}
-	restored := false
+	phase := phaseUntouched
 	defer func() {
 		switch {
 		case err == nil:
-		case !restored:
+		case phase == phaseRestored:
+			err = fmt.Errorf("%w; the stack directory is restored, but the stack was not started", err)
+		default:
 			err = fmt.Errorf("%w; the import is incomplete: run the restore again to continue it "+
 				"(only missing and changed files are downloaded)", err)
-		default:
-			err = fmt.Errorf("%w; the stack directory is restored, but the stack was not started", err)
 		}
 	}()
 
+	phase = phaseWriting
 	if err := p.restoreFiles(ctx, log, snap.ID, srcPath, target.Dir, ""); err != nil {
 		return res, err
 	}
-	restored = true
+	phase = phaseRestored
 	p.reportImages(ctx, log, target.Name, target.Dir)
 
 	var composeFiles []string

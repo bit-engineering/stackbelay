@@ -52,6 +52,26 @@ type RestoreResult struct {
 	Unpinned []string
 }
 
+// restorePhase is how far a restore got — the failure handling in the
+// deferred cleanup depends on it. The phases replace a bool triple
+// (changed, restored, starting) that allowed invalid combinations and
+// silently reclassified a failure on a missed assignment.
+type restorePhase int
+
+const (
+	// phaseUntouched: nothing was written into the stack directory; a
+	// failure starts the previously running services again.
+	phaseUntouched restorePhase = iota
+	// phaseWriting: restic may have written; the directory may be partly
+	// restored (RESTORE INCOMPLETE).
+	phaseWriting
+	// phaseRestored: the directory is completely restored, the stack not
+	// (yet) started.
+	phaseRestored
+	// phaseStarting: the restored stack is being started.
+	phaseStarting
+)
+
 // Restore runs the restore pipeline for an existing stack (see
 // docs/architecture.md): validate snapshot -> stop -> safety snapshot ->
 // restore over the stack directory -> start. Only files that differ from
@@ -92,19 +112,16 @@ func (p *Pipeline) Restore(ctx context.Context, stack stacks.Stack, opts Restore
 	}
 	log.Info("recorded stack state", "running", running)
 
-	// changed: restic may have started writing into the stack directory.
-	// restored: the directory is completely restored. starting: the
-	// restored stack is being started.
-	changed, restored, starting := false, false, false
+	phase := phaseUntouched
 	defer func() {
 		switch {
-		case err == nil || starting:
+		case err == nil || phase == phaseStarting:
 			return
-		case changed && !restored:
+		case phase == phaseWriting:
 			log.Error("RESTORE INCOMPLETE: the stack directory may be partly restored; the stack is left stopped",
 				"safety_snapshot", res.SafetySnapshot)
 			err = fmt.Errorf("%w; %s", err, partialRestoreAdvice(res.SafetySnapshot))
-		case changed:
+		case phase == phaseRestored:
 			err = fmt.Errorf("%w; the stack directory is restored, but the stack was not started", err)
 		default:
 			log.Warn("restore did not start; restarting previous state")
@@ -145,11 +162,11 @@ func (p *Pipeline) Restore(ctx context.Context, stack stacks.Stack, opts Restore
 	}
 
 	// 4. Restore over the stack directory.
-	changed = true
+	phase = phaseWriting
 	if err := p.restoreFiles(ctx, log, snap.ID, srcPath, stack.Dir, opts.CarryOver); err != nil {
 		return res, err
 	}
-	restored = true
+	phase = phaseRestored
 	var composeFiles []string
 	switch {
 	case opts.PinImages && opts.NoStart:
@@ -167,7 +184,7 @@ func (p *Pipeline) Restore(ctx context.Context, stack stacks.Stack, opts Restore
 	}
 
 	// 5./6. Start and verify.
-	starting = true
+	phase = phaseStarting
 	if err := p.startRestored(ctx, log, stack, composeFiles, opts.NoStart); err != nil {
 		return res, fmt.Errorf("starting restored stack: %w", err)
 	}
