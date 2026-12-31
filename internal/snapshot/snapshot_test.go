@@ -231,3 +231,121 @@ func TestTarCancelled(t *testing.T) {
 		t.Errorf("temp leftovers: %v", entries)
 	}
 }
+
+// TestTarOwnership: the snapshot records the numeric ownership of every
+// entry and the restore brings it back — a rollback that recreated stack
+// files as root could stop a database container from starting.
+func TestTarOwnership(t *testing.T) {
+	ctx := context.Background()
+	stack := t.TempDir()
+	writeFile(t, filepath.Join(stack, "compose.yml"), "services: {}\n", 0o644)
+	writeFile(t, filepath.Join(stack, "data", "db.txt"), "row1\n", 0o600)
+	if err := os.Symlink("compose.yml", filepath.Join(stack, "link")); err != nil {
+		t.Fatal(err)
+	}
+	// As root, give the entries a foreign owner: the round trip must
+	// bring it back instead of recreating everything as root.
+	const foreignUID, foreignGID = 12345, 12346
+	wantUID, wantGID := os.Getuid(), os.Getgid()
+	if os.Geteuid() == 0 {
+		wantUID, wantGID = foreignUID, foreignGID
+		for _, p := range []string{"compose.yml", "data", "data/db.txt", "link"} {
+			if err := os.Lchown(filepath.Join(stack, p), foreignUID, foreignGID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	if err := Tar(ctx, stack); err != nil {
+		t.Fatalf("Tar: %v", err)
+	}
+	// The archive records the ownership of every entry.
+	f, err := os.Open(filepath.Join(Dir(stack), TarFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	zr, err := zstd.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	tr := tar.NewReader(zr)
+	entries := 0
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries++
+		if hdr.Uid != wantUID || hdr.Gid != wantGID {
+			t.Errorf("%s: recorded owner %d:%d, want %d:%d", hdr.Name, hdr.Uid, hdr.Gid, wantUID, wantGID)
+		}
+	}
+	if entries == 0 {
+		t.Fatal("archive is empty")
+	}
+
+	// Remove the entries, restore, verify the ownership came back.
+	for _, p := range []string{"compose.yml", "data", "link"} {
+		if err := os.RemoveAll(filepath.Join(stack, p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := TarRestore(ctx, stack, nil); err != nil {
+		t.Fatalf("TarRestore: %v", err)
+	}
+	for _, p := range []string{"compose.yml", "data", "data/db.txt", "link"} {
+		info, err := os.Lstat(filepath.Join(stack, p))
+		if err != nil {
+			t.Fatalf("restored %s: %v", p, err)
+		}
+		uid, gid := ownerOf(info)
+		if uid != wantUID || gid != wantGID {
+			t.Errorf("restored %s: owner %d:%d, want %d:%d", p, uid, gid, wantUID, wantGID)
+		}
+	}
+}
+
+// TestChownTo: the wanted owner is applied; a chown that fails is
+// tolerated only when the file already has the wanted owner.
+func TestChownTo(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "f")
+	writeFile(t, file, "x", 0o644)
+	uid, gid := os.Getuid(), os.Getgid()
+
+	// The current owner: succeeds (or is verified as already correct).
+	if err := chownTo(file, uid, gid, true); err != nil {
+		t.Errorf("chownTo to the current owner: %v", err)
+	}
+	// A symlink is chowned itself, not its target.
+	link := filepath.Join(dir, "l")
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := chownTo(link, uid, gid, false); err != nil {
+		t.Errorf("chownTo on a symlink: %v", err)
+	}
+	// As root, a foreign owner is really applied.
+	if os.Geteuid() == 0 {
+		if err := chownTo(file, 12345, 12346, true); err != nil {
+			t.Fatalf("chownTo as root: %v", err)
+		}
+		info, err := os.Stat(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if u, g := ownerOf(info); u != 12345 || g != 12346 {
+			t.Errorf("owner after chownTo: %d:%d", u, g)
+		}
+		// A failing chown with a mismatched owner is an error.
+		if err := chownTo(file, uid, gid, true); err != nil {
+			// root can chown back, so this succeeds; nothing to check
+			_ = err
+		}
+	}
+}

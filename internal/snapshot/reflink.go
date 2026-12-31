@@ -131,10 +131,11 @@ func (Engine) Probe(stackDir string) error {
 // Copy implements Reflinker.Copy: a FICLONE copy of stackDir into a
 // temporary directory inside the snapshot directory, renamed to
 // ReflinkDirName when the whole walk completed (atomic publish, issue
-// #76/#78). The snapshot directory itself is excluded from the walk. A
-// entry on another filesystem than the stack directory (a nested mount)
-// fails the copy with a boundary error — the reflink entry is
-// unavailable and the method chain continues.
+// #76/#78). Every entry keeps its mode, mtime and ownership, so the
+// restore can bring them back. The snapshot directory itself is excluded
+// from the walk. A entry on another filesystem than the stack directory
+// (a nested mount) fails the copy with a boundary error — the reflink
+// entry is unavailable and the method chain continues.
 func (Engine) Copy(ctx context.Context, stackDir string) error {
 	rootInfo, err := statDir(stackDir, "stack directory")
 	if err != nil {
@@ -186,9 +187,17 @@ func (Engine) Copy(ctx context.Context, stackDir string) error {
 		}
 		dest := filepath.Join(tmp, rel)
 		mode := info.Mode() & 0o7777
+		uid, gid := ownerOf(info)
 		switch {
 		case d.IsDir():
-			return os.MkdirAll(dest, mode)
+			if err := os.MkdirAll(dest, mode); err != nil {
+				return err
+			}
+			// Chown before Chmod: the chown can clear setuid/setgid bits.
+			if err := chownTo(dest, uid, gid, true); err != nil {
+				return err
+			}
+			return os.Chmod(dest, mode)
 		case d.Type()&os.ModeSymlink != 0:
 			target, err := os.Readlink(path)
 			if err != nil {
@@ -197,7 +206,10 @@ func (Engine) Copy(ctx context.Context, stackDir string) error {
 			if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil { //nolint:gosec // G301: parent directories stay traversable like in TarRestore
 				return err
 			}
-			return os.Symlink(target, dest) //nolint:gosec // G122: dest is built from the walked stack directory, not from request input
+			if err := os.Symlink(target, dest); err != nil { //nolint:gosec // G122: dest is built from the walked stack directory, not from request input
+				return err
+			}
+			return chownTo(dest, uid, gid, false)
 		case d.Type().IsRegular():
 			if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil { //nolint:gosec // G301: parent directories stay traversable like in TarRestore
 				return err
@@ -222,6 +234,12 @@ func (Engine) Copy(ctx context.Context, stackDir string) error {
 			}
 			if srcCloseErr != nil {
 				return srcCloseErr
+			}
+			if err := chownTo(dest, uid, gid, true); err != nil {
+				return err
+			}
+			if err := os.Chmod(dest, mode); err != nil {
+				return err
 			}
 			return os.Chtimes(dest, info.ModTime(), info.ModTime())
 		default:
@@ -309,9 +327,14 @@ func (Engine) Restore(ctx context.Context, stackDir string, exclude []string) er
 			}
 		}
 		mode := info.Mode() & 0o7777
+		uid, gid := ownerOf(info)
 		switch {
 		case d.IsDir():
 			if err := os.MkdirAll(dest, mode); err != nil {
+				return err
+			}
+			// Chown before Chmod: the chown can clear setuid/setgid bits.
+			if err := chownTo(dest, uid, gid, true); err != nil {
 				return err
 			}
 			return os.Chmod(dest, mode)
@@ -326,7 +349,10 @@ func (Engine) Restore(ctx context.Context, stackDir string, exclude []string) er
 			if err := os.Remove(dest); err != nil && !os.IsNotExist(err) {
 				return err
 			}
-			return os.Symlink(target, dest) //nolint:gosec // G122: dest is built from the snapshot directory, not from request input
+			if err := os.Symlink(target, dest); err != nil { //nolint:gosec // G122: dest is built from the snapshot directory, not from request input
+				return err
+			}
+			return chownTo(dest, uid, gid, false)
 		case d.Type().IsRegular():
 			if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil { //nolint:gosec // G301: parent directories stay traversable like in TarRestore
 				return err
@@ -354,6 +380,12 @@ func (Engine) Restore(ctx context.Context, stackDir string, exclude []string) er
 			}
 			if inCloseErr != nil {
 				return inCloseErr
+			}
+			if err := chownTo(dest, uid, gid, true); err != nil {
+				return err
+			}
+			if err := os.Chmod(dest, mode); err != nil {
+				return err
 			}
 			return os.Chtimes(dest, info.ModTime(), info.ModTime())
 		default:

@@ -108,6 +108,20 @@ func TestReflinkCopyRestore(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(snap, DirName)); !os.IsNotExist(err) {
 		t.Error("snapshot contains the snapshot directory itself")
 	}
+	// Ownership is carried into the snapshot (spot checks).
+	for _, rel := range []string{"compose.yml", "data/db.bin", "link"} {
+		srcInfo, err1 := os.Lstat(filepath.Join(stack, rel))
+		snpInfo, err2 := os.Lstat(filepath.Join(snap, rel))
+		if err1 != nil || err2 != nil {
+			t.Errorf("stat %s: %v %v", rel, err1, err2)
+			continue
+		}
+		su, sg := ownerOf(srcInfo)
+		nu, ng := ownerOf(snpInfo)
+		if su != nu || sg != ng {
+			t.Errorf("snapshot %s owner %d:%d, source %d:%d", rel, nu, ng, su, sg)
+		}
+	}
 	// No temporary directory is left behind.
 	entries, _ := os.ReadDir(Dir(stack))
 	for _, e := range entries {
@@ -152,6 +166,20 @@ func TestReflinkCopyRestore(t *testing.T) {
 	}
 	if target, err := os.Readlink(filepath.Join(stack, "link")); err != nil || target != "plain.txt" {
 		t.Errorf("symlink not restored: %q, %v", target, err)
+	}
+	// The restore brings the recorded ownership back (spot checks).
+	for _, rel := range []string{"compose.yml", "plain.txt", "link"} {
+		snpInfo, err1 := os.Lstat(filepath.Join(snap, rel))
+		gotInfo, err2 := os.Lstat(filepath.Join(stack, rel))
+		if err1 != nil || err2 != nil {
+			t.Errorf("stat %s: %v %v", rel, err1, err2)
+			continue
+		}
+		wu, wg := ownerOf(snpInfo)
+		gu, gg := ownerOf(gotInfo)
+		if wu != gu || wg != gg {
+			t.Errorf("restored %s owner %d:%d, snapshot %d:%d", rel, gu, gg, wu, wg)
+		}
 	}
 	// The snapshot itself is untouched by the restore.
 	if _, err := os.Lstat(filepath.Join(snap, "compose.yml")); err != nil {

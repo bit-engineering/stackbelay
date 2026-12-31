@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -56,6 +57,43 @@ func statDir(path, what string) (fs.FileInfo, error) {
 		return nil, fmt.Errorf("%s %s is not a directory", what, path)
 	}
 	return info, nil
+}
+
+// ownerOf returns the numeric owner (uid, gid) of info. Stack files are
+// often owned by container uids, and the worker runs as root by design —
+// a rollback that recreates them as root can stop a database container
+// from starting, so both engines record and restore the ownership.
+func ownerOf(info fs.FileInfo) (uid, gid int) {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		return int(st.Uid), int(st.Gid)
+	}
+	return 0, 0 // not a Unix stat: no ownership to record
+}
+
+// chownTo applies the recorded ownership to path (Lchown when follow is
+// false, for symlinks). The chown normally succeeds — the worker runs as
+// root. A non-root worker gets EPERM; that is tolerated only when the
+// file already has the wanted owner (its own files), because otherwise
+// the ownership loss would pass silently.
+func chownTo(path string, uid, gid int, follow bool) error {
+	var err error
+	if follow {
+		err = os.Chown(path, uid, gid)
+	} else {
+		err = os.Lchown(path, uid, gid)
+	}
+	if err == nil {
+		return nil
+	}
+	info, sterr := os.Lstat(path)
+	if sterr != nil {
+		return err
+	}
+	curUid, curGid := ownerOf(info)
+	if curUid == uid && curGid == gid {
+		return nil // already the wanted owner
+	}
+	return err
 }
 
 // Tar writes a tar.zst snapshot of stackDir into Dir(stackDir). The file
@@ -104,7 +142,9 @@ func Tar(ctx context.Context, stackDir string) error {
 		if err != nil {
 			return err
 		}
-		hdr := &tar.Header{Name: filepath.ToSlash(rel), Mode: int64(info.Mode()) & 0o7777, ModTime: info.ModTime()}
+		uid, gid := ownerOf(info)
+		hdr := &tar.Header{Name: filepath.ToSlash(rel), Mode: int64(info.Mode()) & 0o7777, ModTime: info.ModTime(),
+			Uid: uid, Gid: gid}
 		switch {
 		case d.IsDir():
 			hdr.Typeflag = tar.TypeDir
@@ -164,12 +204,13 @@ func Tar(ctx context.Context, stackDir string) error {
 
 // TarRestore extracts the tar.zst snapshot back over stackDir so the
 // directory matches the snapshot again: every entry is rewritten with its
-// recorded mode, and entries not in the snapshot are removed — the same
-// in-place semantics as the restic rollback. The snapshot directory
-// itself is never touched. exclude lists clean relative paths inside
-// stackDir that are left completely alone (neither restored over nor
-// removed): the incomplete-restore marker and the carry-over directory of
-// a rollback, mirroring the restic restore's exclude list.
+// recorded mode and ownership, and entries not in the snapshot are
+// removed — the same in-place semantics as the restic rollback. The
+// snapshot directory itself is never touched. exclude lists clean
+// relative paths inside stackDir that are left completely alone (neither
+// restored over nor removed): the incomplete-restore marker and the
+// carry-over directory of a rollback, mirroring the restic restore's
+// exclude list.
 func TarRestore(ctx context.Context, stackDir string, exclude []string) error {
 	for _, rel := range exclude {
 		if rel == "" || rel == "." || !filepath.IsLocal(rel) || filepath.Clean(rel) != rel {
@@ -229,6 +270,10 @@ func TarRestore(ctx context.Context, stackDir string, exclude []string) error {
 			if err := os.MkdirAll(target, mode); err != nil {
 				return err
 			}
+			// Chown before Chmod: the chown can clear setuid/setgid bits.
+			if err := chownTo(target, hdr.Uid, hdr.Gid, true); err != nil {
+				return err
+			}
 			if err := os.Chmod(target, mode); err != nil {
 				return err
 			}
@@ -240,6 +285,9 @@ func TarRestore(ctx context.Context, stackDir string, exclude []string) error {
 				return err
 			}
 			if err := os.Symlink(hdr.Linkname, target); err != nil {
+				return err
+			}
+			if err := chownTo(target, hdr.Uid, hdr.Gid, false); err != nil {
 				return err
 			}
 		case tar.TypeReg:
@@ -257,6 +305,9 @@ func TarRestore(ctx context.Context, stackDir string, exclude []string) error {
 			}
 			if closeErr != nil {
 				return closeErr
+			}
+			if err := chownTo(target, hdr.Uid, hdr.Gid, true); err != nil {
+				return err
 			}
 			if err := os.Chmod(target, mode); err != nil {
 				return err
