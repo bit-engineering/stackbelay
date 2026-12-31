@@ -284,6 +284,33 @@ func (d *Dispatcher) Reconcile(ctx context.Context) {
 	}
 }
 
+// specOptions copies the option fields a store job and a spec share into
+// the spec. The compose SHA fields stay with the caller: start sets them
+// only for compose-apply jobs (Spec.Validate rejects them on other types).
+// JobOptions.ComposeFile has no spec counterpart — the editor sets it but
+// nothing reads it.
+func specOptions(spec *jobs.Spec, o store.JobOptions) {
+	spec.SnapshotID = o.SnapshotID
+	spec.NoStart = o.NoStart
+	spec.PinImages = o.PinImages
+	spec.TagFallback = o.TagFallback
+	spec.Import = o.Import
+	spec.LimitDownloadKiB = o.LimitDownloadKiB
+}
+
+// optionsFromSpec is the inverse of specOptions plus the compose SHA
+// fields: the options a job reconciled from its job directory rebuilds.
+// For specs of other types than compose-apply the SHA fields are empty
+// (Spec.Validate guarantees that).
+func optionsFromSpec(spec jobs.Spec) store.JobOptions {
+	return store.JobOptions{
+		SnapshotID: spec.SnapshotID, NoStart: spec.NoStart, PinImages: spec.PinImages,
+		TagFallback: spec.TagFallback, Import: spec.Import, LimitDownloadKiB: spec.LimitDownloadKiB,
+		ComposeSHA256: spec.ComposeSHA256, ComposeBaseSHA256: spec.ComposeBaseSHA256,
+		EnvSHA256: spec.EnvSHA256, EnvBaseSHA256: spec.EnvBaseSHA256,
+	}
+}
+
 // reconcileDir finishes a known job from its files, or (importing) imports
 // an unknown one.
 func (d *Dispatcher) reconcileDir(ctx context.Context, id string, importing bool) {
@@ -334,9 +361,7 @@ func (d *Dispatcher) reconcileDir(ctx context.Context, id string, importing bool
 	queued, _ := jobs.IDTime(id)
 	j := store.Job{
 		ID: id, StackID: st.ID, StackName: st.Name, Type: spec.Type, Trigger: spec.Trigger, QueuedAt: queued,
-		Options: store.JobOptions{SnapshotID: spec.SnapshotID,
-			NoStart: spec.NoStart, PinImages: spec.PinImages, TagFallback: spec.TagFallback,
-			Import: spec.Import, LimitDownloadKiB: spec.LimitDownloadKiB},
+		Options: optionsFromSpec(spec),
 	}
 	if j.Trigger == "" {
 		j.Trigger = store.TriggerManual
@@ -491,11 +516,9 @@ func (d *Dispatcher) start(ctx context.Context, j store.Job) {
 	}
 	spec := jobs.Spec{
 		ID: j.ID, Type: j.Type, Stack: j.StackName,
-		SnapshotID: j.Options.SnapshotID,
-		NoStart:    j.Options.NoStart, PinImages: j.Options.PinImages, TagFallback: j.Options.TagFallback,
-		Import: j.Options.Import, LimitDownloadKiB: j.Options.LimitDownloadKiB,
 		Trigger: j.Trigger, Requester: j.Requester, Methods: methods, MethodDrops: methodDrops,
 	}
+	specOptions(&spec, j.Options)
 	if j.Type == jobs.TypeComposeApply {
 		spec.ComposeSHA256, spec.ComposeBaseSHA256 = j.Options.ComposeSHA256, j.Options.ComposeBaseSHA256
 		spec.EnvSHA256, spec.EnvBaseSHA256 = j.Options.EnvSHA256, j.Options.EnvBaseSHA256

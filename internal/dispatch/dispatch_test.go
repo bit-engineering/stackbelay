@@ -1135,3 +1135,30 @@ func giveRepo(t *testing.T, st *store.Store, stackID int64, location, password s
 		t.Fatal(err)
 	}
 }
+
+// TestOptionsRoundTrip: the option mapping between the store job and the
+// worker spec loses nothing — a job reconciled from its job directory
+// keeps every option, including the compose editor's SHA fields (they
+// were dropped before, so an imported compose-apply job lost its file
+// details). JobOptions.ComposeFile has no spec counterpart and is
+// excluded: the editor sets it but nothing reads it.
+func TestOptionsRoundTrip(t *testing.T) {
+	o := store.JobOptions{
+		SnapshotID: "abc123", NoStart: true, PinImages: true, TagFallback: true,
+		Import: true, LimitDownloadKiB: 1024,
+		ComposeFile: "compose.yml", ComposeBaseSHA256: "base1", ComposeSHA256: "new1",
+		EnvBaseSHA256: "base2", EnvSHA256: "new2",
+	}
+	// The spec start writes for a compose-apply job.
+	var spec jobs.Spec
+	specOptions(&spec, o)
+	spec.ComposeSHA256, spec.ComposeBaseSHA256 = o.ComposeSHA256, o.ComposeBaseSHA256
+	spec.EnvSHA256, spec.EnvBaseSHA256 = o.EnvSHA256, o.EnvBaseSHA256
+
+	got := optionsFromSpec(spec)
+	want := o
+	want.ComposeFile = "" // no spec counterpart, see specOptions
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("round trip:\ngot  %+v\nwant %+v", got, want)
+	}
+}
