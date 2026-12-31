@@ -63,6 +63,11 @@ func (c *Cache) refresh(ctx context.Context, repo store.Repository) ([]store.Cac
 // Get returns the cached snapshots and the time of the last refresh. If the
 // cache has never been refreshed or is older than maxAge, it is refreshed
 // first. maxAge <= 0 always refreshes.
+//
+// Get is the cache's read path with the staleness guard. The web UI does
+// not use it today — it reads the store directly (Store.StackSnapshots)
+// and refreshes via Refresh — but any consumer that wants to avoid a
+// restic call while the cache is fresh goes through Get.
 func (c *Cache) Get(ctx context.Context, stackID int64, maxAge time.Duration) ([]store.CachedSnapshot, time.Time, error) {
 	repo, err := c.Store.RepositoryForStack(ctx, stackID)
 	if err != nil {
