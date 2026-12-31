@@ -47,6 +47,10 @@ type JobOptions struct {
 
 // JobResult holds results besides the main snapshot, stored as JSON.
 type JobResult struct {
+	// Code classifies the failure for the notifications (jobs.FailureCode);
+	// empty for old rows and uncoded failures — those fall back to text
+	// matching.
+	Code            string `json:"code,omitempty"`
 	PreStopSnapshot string `json:"pre_stop_snapshot,omitempty"`
 	SafetySnapshot  string `json:"safety_snapshot,omitempty"`
 	// PreviousDir: the previous stack directory that restores kept before

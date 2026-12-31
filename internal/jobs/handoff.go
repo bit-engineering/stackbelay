@@ -345,6 +345,9 @@ type Status struct {
 	StartedAt  *time.Time `json:"started_at,omitempty"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	Error      string     `json:"error,omitempty"`
+	// Code classifies the failure for the notifications (see
+	// FailureCode); empty for old workers and uncoded failures.
+	Code FailureCode `json:"code,omitempty"`
 
 	Snapshot        string `json:"snapshot,omitempty"`          // backup, update: final snapshot; restore: restored snapshot
 	PreStopSnapshot string `json:"pre_stop_snapshot,omitempty"` // backup, update

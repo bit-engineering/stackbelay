@@ -55,7 +55,7 @@ func formatOne(host string, ev Event, loc *time.Location) Message {
 	if s := stateLine(ev); s != "" {
 		lines = append(lines, s)
 	}
-	lines = append(lines, "Reason: "+Reason(j.Error))
+	lines = append(lines, "Reason: "+Reason(jobs.FailureCode(j.Result.Code), j.Error))
 	return Message{Title: title, Body: limitBody(lines), Priority: ev.Key.priority()}
 }
 
@@ -75,7 +75,7 @@ func formatMany(host string, events []Event) Message {
 		if ev.Key == KeyLeftDown {
 			line += " (DOWN: " + strings.Join(ev.Job.Result.ServicesDown, ", ") + ")"
 		} else {
-			line += " (" + Reason(ev.Job.Error) + ")"
+			line += " (" + Reason(jobs.FailureCode(ev.Job.Result.Code), ev.Job.Error) + ")"
 		}
 		lines = append(lines, line)
 	}
@@ -121,7 +121,7 @@ func stateLine(ev Event) string {
 		return "Stack is DOWN. Not running: " + strings.Join(j.Result.ServicesDown, ", ")
 	case ev.Key == KeyRollback:
 		return "Stack runs the previous version."
-	case restarts(j) && Reason(j.Error) != "worker lost":
+	case restarts(j) && Reason(jobs.FailureCode(j.Result.Code), j.Error) != "worker lost":
 		// The worker found no service down that ran before the job.
 		return "Services that ran before are running."
 	}

@@ -1,6 +1,10 @@
 package notify
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/bit-engineering/stackbelay/internal/jobs"
+)
 
 func TestReason(t *testing.T) {
 	// Error texts as the pipelines, the worker and the dispatcher write them.
@@ -32,8 +36,33 @@ func TestReason(t *testing.T) {
 		{"stack is not healthy: services failed: $(evil) (unhealthy)", "services did not become healthy"},
 	}
 	for _, tt := range tests {
-		if got := Reason(tt.err); got != tt.want {
+		if got := Reason("", tt.err); got != tt.want {
 			t.Errorf("Reason(%q) = %q, want %q", tt.err, got, tt.want)
+		}
+	}
+}
+
+func TestReasonCode(t *testing.T) {
+	// A failure code wins over the error text, which changes; an unknown
+	// or empty code falls back to the text matching.
+	tests := []struct {
+		code jobs.FailureCode
+		err  string
+		want string
+	}{
+		{jobs.CodeContinueWithout, "update failed and was not rolled back (continue-without): boom", "failed without rollback (continue-without)"},
+		{jobs.CodeContinueWithout, "any text at all", "failed without rollback (continue-without)"},
+		{jobs.CodeRollbackFailed, "update failed: x\nrollback to snapshot abc failed: y", "rollback failed"},
+		{jobs.CodeNewProblems, "new problems after the change: app (unhealthy)", "new problems after the change"},
+		{jobs.CodeNoMethod, "no available rollback method: every entry failed", "no rollback method available"},
+		{jobs.CodeRetainedSnapshot, "a retained snapshot from a previous failed change exists at ...", "previous change left a retained snapshot"},
+		{"", "repository not reachable: x", "repository unreachable"}, // no code: text fallback
+		{"unknown-code", "repository not reachable: x", "repository unreachable"},
+		{jobs.CodeNewProblems, "", "new problems after the change"},
+	}
+	for _, tt := range tests {
+		if got := Reason(tt.code, tt.err); got != tt.want {
+			t.Errorf("Reason(%q, %q) = %q, want %q", tt.code, tt.err, got, tt.want)
 		}
 	}
 }

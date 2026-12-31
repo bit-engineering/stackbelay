@@ -655,6 +655,7 @@ func (d *Dispatcher) finishWithStatus(ctx context.Context, j store.Job, st jobs.
 // resultOf returns the job result a worker reported in its final status.
 func resultOf(st jobs.Status) store.JobResult {
 	return store.JobResult{
+		Code:            string(st.Code),
 		PreStopSnapshot: st.PreStopSnapshot, SafetySnapshot: st.SafetySnapshot,
 		RolledBack: st.RolledBack, Unchanged: st.Unchanged, ImagesChanged: st.ImagesChanged,
 		ReplacedImages: st.ReplacedImages, Unpinned: st.Unpinned,

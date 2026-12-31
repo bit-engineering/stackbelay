@@ -199,6 +199,7 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 	code := 0
 	state, err := outcome(ctx.Err(), err, cfg.JobTimeout)
 	status.State = state
+	status.Code = jobs.CodeOf(err)
 	switch state {
 	case jobs.StateSucceeded:
 		log.Info("job succeeded", "type", spec.Type, "stack", spec.Stack, "snapshot", status.Snapshot,

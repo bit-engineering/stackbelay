@@ -183,9 +183,9 @@ func (p *Pipeline) resolveMethod(ctx context.Context, log *slog.Logger, stack st
 		}
 	}
 	if len(reasons) > 0 {
-		return "", nil, fmt.Errorf("%w: %s", ErrNoAvailableMethod, strings.Join(reasons, "; "))
+		return "", nil, coded(CodeNoMethod, fmt.Errorf("%w: %s", ErrNoAvailableMethod, strings.Join(reasons, "; ")))
 	}
-	return "", nil, ErrNoAvailableMethod
+	return "", nil, coded(CodeNoMethod, ErrNoAvailableMethod)
 }
 
 // logWonMethod logs the outcome of the chain walk by tried position
@@ -245,9 +245,9 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 	// restore marker behind, and before resolveMethod so a refused job
 	// touches nothing (not even the repository).
 	if retained := snapshot.Retained(stack.Dir); retained != "" {
-		return res, fmt.Errorf("a retained snapshot from a previous failed change exists at %s; "+
+		return res, coded(CodeRetainedSnapshot, fmt.Errorf("a retained snapshot from a previous failed change exists at %s; "+
 			"recover the stack from it and remove the snapshot directory (and any %s marker) "+
-			"before changing the stack again", retained, stacks.IncompleteMarker)
+			"before changing the stack again", retained, stacks.IncompleteMarker))
 	}
 	if err := requireComplete(stack); err != nil {
 		return res, err
@@ -468,7 +468,7 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 				return res, nil
 			}
 			if failure == nil {
-				failure = fmt.Errorf("new problems after the change: %s", formatProblems(fresh))
+				failure = coded(CodeNewProblems, fmt.Errorf("new problems after the change: %s", formatProblems(fresh)))
 			} else {
 				failure = fmt.Errorf("%w (new problems: %s)", failure, formatProblems(fresh))
 			}
@@ -482,7 +482,7 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 		// no rollback point to return to. A failure is loud.
 		log.Error("NOT ROLLED BACK: the change ran with continue-without (no rollback point). " +
 			"The stack is left as it is; check it manually.")
-		return res, fmt.Errorf("%s failed and was not rolled back (continue-without): %w", c.name, failure)
+		return res, coded(CodeContinueWithout, fmt.Errorf("%s failed and was not rolled back (continue-without): %w", c.name, failure))
 	}
 	log.Warn("rolling back: restoring the final snapshot with the previous image versions", "snapshot", res.Snapshot)
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), orDefault(p.RollbackTimeout, DefaultRollbackTimeout))
@@ -504,8 +504,8 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 	p.phasePrefix = ""
 	if rerr != nil {
 		log.Error("ROLLBACK FAILED; manual intervention required", "snapshot", res.Snapshot, "error", rerr)
-		return res, errors.Join(fmt.Errorf("%s failed: %w", c.name, failure),
-			fmt.Errorf("rollback to snapshot %s failed: %w", c.snapshotRef(res.Snapshot), rerr))
+		return res, coded(CodeRollbackFailed, errors.Join(fmt.Errorf("%s failed: %w", c.name, failure),
+			fmt.Errorf("rollback to snapshot %s failed: %w", c.snapshotRef(res.Snapshot), rerr)))
 	}
 	res.RolledBack = true
 	log.Info("rolled back to the state before the "+c.name, "snapshot", res.Snapshot)
@@ -549,7 +549,7 @@ func (p *Pipeline) snapshotFallback(dctx context.Context, log *slog.Logger, stac
 			reasons = append(reasons, m+": not a snapshot fallback")
 		}
 	}
-	return "", "", fmt.Errorf("reflink snapshot failed and no fallback entry available: %s", strings.Join(reasons, "; "))
+	return "", "", coded(CodeNoMethod, fmt.Errorf("reflink snapshot failed and no fallback entry available: %s", strings.Join(reasons, "; ")))
 }
 
 // ephemeralRollback restores an ephemeral snapshot (tar or reflink, issue

@@ -3,18 +3,33 @@ package notify
 import (
 	"regexp"
 	"strings"
+
+	"github.com/bit-engineering/stackbelay/internal/jobs"
 )
+
+// codeReasons maps the failure codes of jobs (set by the worker where the
+// failure is created) to the short reason. A coded failure never depends
+// on its error text, which changes and drifted.
+var codeReasons = map[jobs.FailureCode]string{
+	jobs.CodeContinueWithout:  "failed without rollback (continue-without)",
+	jobs.CodeRollbackFailed:   "rollback failed",
+	jobs.CodeNewProblems:      "new problems after the change",
+	jobs.CodeNoMethod:         "no rollback method available",
+	jobs.CodeRetainedSnapshot: "previous change left a retained snapshot",
+}
 
 // The raw error of a job can contain repository locations, paths and
 // restic or docker output, so messages carry a short classified reason
 // instead. The patterns follow the error texts of internal/jobs,
 // internal/docker, the worker and the dispatcher; the first match wins, so
-// the more specific ones come first.
+// the more specific ones come first. Text matching is the fallback for
+// rows without a failure code (old jobs, manager-side failures).
 var reasons = []struct {
 	contains []string // all must occur
 	reason   string
 }{
 	{[]string{"not rolled back (no repository)"}, "failed without rollback (no repository)"},
+	{[]string{"not rolled back (continue-without)"}, "failed without rollback (continue-without)"},
 	{[]string{"downtime timeout"}, "downtime timeout"},
 	{[]string{"job timeout"}, "job timeout"},
 	{[]string{"locked by another process"}, "repository locked (maintenance running?)"},
@@ -45,10 +60,14 @@ var failedServices = regexp.MustCompile(`services failed: ([^;\n]+)`)
 // of these characters; anything else is not echoed.
 var serviceEntry = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]* \((unhealthy|exited|dead)\)$`)
 
-// Reason returns the short reason for a job error ("repository
+// Reason returns the short reason for a job failure ("repository
 // unreachable", "service gitea (unhealthy)"), or "see job log" if the
-// error is not known.
-func Reason(errMsg string) string {
+// failure is not known. A failure code wins over the text; the text
+// matching is the fallback for rows without a code.
+func Reason(code jobs.FailureCode, errMsg string) string {
+	if r, ok := codeReasons[code]; ok {
+		return r
+	}
 	lower := strings.ToLower(errMsg)
 	// A failed rollback matters more than what made the change fail.
 	if strings.Contains(lower, "rollback to snapshot") && strings.Contains(lower, "failed") {
