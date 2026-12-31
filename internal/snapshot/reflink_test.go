@@ -2,6 +2,7 @@ package snapshot
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,8 +11,23 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// issue #78: the reflink engine. Tests that need a supporting filesystem
-// skip on hosts without one (ext4); the failure paths run everywhere.
+// The reflink engine. The walk and restore logic runs on
+// every host with an injected byte-copy clone; the tests
+// needing the real FICLONE ioctl skip on hosts without a supporting
+// filesystem (ext4) — the CI loopback job covers them on btrfs.
+
+// byteCopy is the injected clone of the engine tests: a plain byte
+// copy, so the walk logic runs on filesystems without FICLONE support.
+func byteCopy(dst, src *os.File) error {
+	_, err := io.Copy(dst, src)
+	return err
+}
+
+// failClone is the injected clone that always fails, like FICLONE does
+// on an unsupported filesystem (EXDEV).
+func failClone(dst, src *os.File) error {
+	return unix.EXDEV
+}
 
 func TestReflinkSupportedFS(t *testing.T) {
 	dir := t.TempDir()
@@ -54,6 +70,22 @@ func TestReflinkProbe(t *testing.T) {
 	}
 }
 
+// TestReflinkProbeInjected runs both probe outcomes on every host.
+func TestReflinkProbeInjected(t *testing.T) {
+	dir := t.TempDir()
+	if err := (Engine{clone: failClone}).Probe(dir); err == nil || !strings.Contains(err.Error(), "not supported") {
+		t.Fatalf("Probe with a failing clone = %v", err)
+	}
+	if err := (Engine{clone: byteCopy}).Probe(dir); err != nil {
+		t.Fatalf("Probe with a byte-copy clone: %v", err)
+	}
+	// The probe leaves nothing behind but the snapshot directory.
+	entries, _ := os.ReadDir(Dir(dir))
+	if len(entries) != 0 {
+		t.Errorf("probe left files behind: %v", entries)
+	}
+}
+
 // writeStack builds a small stack directory: files, a subdirectory, a
 // symlink.
 func writeStack(t *testing.T, dir string) {
@@ -80,16 +112,28 @@ func writeStack(t *testing.T, dir string) {
 }
 
 func TestReflinkCopyRestore(t *testing.T) {
-	dir := t.TempDir()
-	if !reflinkFSSupported(dir) {
+	// The walk and restore logic on any filesystem: the clone is an
+	// injected byte copy.
+	testReflinkCopyRestore(t, Engine{clone: byteCopy})
+}
+
+func TestReflinkCopyRestoreFICLONE(t *testing.T) {
+	// The real FICLONE ioctl, on supporting hosts only; the CI
+	// loopback job runs this on a btrfs image.
+	if !reflinkFSSupported(t.TempDir()) {
 		t.Skip("host filesystem does not support reflink copies")
 	}
+	testReflinkCopyRestore(t, Engine{})
+}
+
+func testReflinkCopyRestore(t *testing.T, eng Engine) {
+	t.Helper()
+	dir := t.TempDir()
 	stack := filepath.Join(dir, "stack")
 	if err := os.Mkdir(stack, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	writeStack(t, stack)
-	eng := Engine{}
 	ctx := context.Background()
 
 	if err := eng.Copy(ctx, stack); err != nil {
@@ -195,18 +239,30 @@ func TestReflinkCopyRestore(t *testing.T) {
 }
 
 func TestReflinkCopyUnsupported(t *testing.T) {
-	dir := t.TempDir()
-	if reflinkFSSupported(dir) {
+	// The real engine on a host without FICLONE support.
+	if reflinkFSSupported(t.TempDir()) {
 		t.Skip("host filesystem supports reflink copies")
 	}
+	testReflinkCopyFails(t, Engine{})
+}
+
+// TestReflinkCopyCloneFails runs the copy failure path on every host:
+// an injected failing clone.
+func TestReflinkCopyCloneFails(t *testing.T) {
+	testReflinkCopyFails(t, Engine{clone: failClone})
+}
+
+func testReflinkCopyFails(t *testing.T, eng Engine) {
+	t.Helper()
+	dir := t.TempDir()
 	stack := filepath.Join(dir, "stack")
 	if err := os.Mkdir(stack, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	writeStack(t, stack)
-	err := (Engine{}).Copy(context.Background(), stack)
+	err := eng.Copy(context.Background(), stack)
 	if err == nil {
-		t.Fatal("Copy on an unsupported filesystem succeeded")
+		t.Fatal("Copy with a failing clone succeeded")
 	}
 	// A failed copy publishes nothing and leaves no temporary directory.
 	if _, err := os.Lstat(filepath.Join(Dir(stack), ReflinkDirName)); !os.IsNotExist(err) {
@@ -227,9 +283,6 @@ func TestReflinkCopyBoundary(t *testing.T) {
 		t.Skip("need root to mount a nested filesystem")
 	}
 	dir := t.TempDir()
-	if !reflinkFSSupported(dir) {
-		t.Skip("host filesystem does not support reflink copies")
-	}
 	stack := filepath.Join(dir, "stack")
 	if err := os.MkdirAll(filepath.Join(stack, "data"), 0o755); err != nil {
 		t.Fatal(err)
@@ -247,7 +300,9 @@ func TestReflinkCopyBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := (Engine{}).Copy(context.Background(), stack)
+	// The clone is an injected byte copy: the boundary check runs
+	// before any clone and needs no FICLONE support.
+	err := (Engine{clone: byteCopy}).Copy(context.Background(), stack)
 	if err == nil || !strings.Contains(err.Error(), "filesystem boundary") {
 		t.Fatalf("Copy across a nested mount = %v, want a boundary error", err)
 	}

@@ -28,6 +28,27 @@ jobs:
         with:
           version: v2.15.0
 
+  reflink:
+    # The real FICLONE ioctl path (issue #115): the ubuntu runners are
+    # ext4, where the reflink ioctl tests would skip. Runs the snapshot
+    # package's reflink tests with TMPDIR on a loop-mounted btrfs image
+    # inside a privileged container.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test reflink on a loop-mounted btrfs image
+        run: |
+          docker run --rm --privileged \
+            -v ${{ github.workspace }}:/src \
+            -w /src \
+            golang:1.26-bookworm \
+            bash -c 'set -e; \
+            apt-get update -qq; apt-get install -y -qq btrfs-progs; \
+            dd if=/dev/zero of=/tmp/b.img bs=1M count=512; \
+            mkfs.btrfs -f /tmp/b.img; \
+            mkdir -p /mnt/b; mount -o loop /tmp/b.img /mnt/b; \
+            TMPDIR=/mnt/b go test ./internal/snapshot/ -run Reflink -count=1 -v'
+
   image:
     # The release image must keep building (not pushed here).
     runs-on: ubuntu-latest

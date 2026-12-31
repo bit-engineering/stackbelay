@@ -12,18 +12,18 @@ import (
 )
 
 // ReflinkDirName is the directory inside DirName holding the reflink
-// snapshot (issue #78): a FICLONE copy of the stack directory.
+// snapshot: a FICLONE copy of the stack directory.
 const ReflinkDirName = "reflink"
 
-// Filesystem magic numbers of the filesystems supporting FICLONE
-// (issue #78): btrfs, XFS, OCFS2. ext4 does not support reflink copies.
+// Filesystem magic numbers of the filesystems supporting FICLONE:
+// btrfs, XFS, OCFS2. ext4 does not support reflink copies.
 const (
 	fsMagicBtrfs = 0x9123683E
 	fsMagicXFS   = 0x58465342
 	fsMagicOCFS2 = 0x7461636f
 )
 
-// Reflinker is the reflink snapshot engine (issue #78): copy-on-write
+// Reflinker is the reflink snapshot engine: copy-on-write
 // copies inside the stack directory, requiring a filesystem with FICLONE
 // support (btrfs, XFS, OCFS2). *Engine implements it; the jobs pipeline
 // takes it as an interface (a fake in tests, the real *Engine in the
@@ -45,8 +45,23 @@ type Reflinker interface {
 	Restore(ctx context.Context, stackDir string, exclude []string) error
 }
 
-// Engine is the real reflink snapshot engine (issue #78).
-type Engine struct{}
+// Engine is the real reflink snapshot engine. The zero
+// value is ready to use: a nil clone means the real FICLONE ioctl.
+type Engine struct {
+	// clone, if set, replaces the FICLONE ioctl. Tests inject a byte
+	// copy so the walk logic runs on any filesystem; the
+	// worker never sets it.
+	clone func(dst, src *os.File) error
+}
+
+// cloneFile clones src into dst: the injected function when set, the
+// real FICLONE ioctl otherwise.
+func (e Engine) cloneFile(dst, src *os.File) error {
+	if e.clone != nil {
+		return e.clone(dst, src)
+	}
+	return ficlone(dst, src)
+}
 
 // ReflinkSupportedFS reports whether the filesystem holding dir supports
 // FICLONE copies, by its magic number (btrfs, XFS, OCFS2). Read-only; the
@@ -67,7 +82,7 @@ func ReflinkSupportedFS(dir string) bool {
 	return false
 }
 
-// ficlone clones the extents of src into dst (FICLONE ioctl, issue #78).
+// ficlone clones the extents of src into dst (FICLONE ioctl).
 // The source fd is passed by value as the ioctl argument (ioctl_ficlone(2):
 // "int ioctl(int dest_fd, FICLONE, int src_fd)"); only FICLONERANGE takes a
 // pointer. Both files must be on the same filesystem; cross-filesystem
@@ -90,7 +105,7 @@ func devOf(info fs.FileInfo) (uint64, error) {
 // check at job start — unlike the manager's magic-number heuristic it
 // catches filesystems that merely look supportive (XFS without the
 // reflink feature).
-func (Engine) Probe(stackDir string) error {
+func (e Engine) Probe(stackDir string) error {
 	dir := Dir(stackDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("creating snapshot directory: %w", err)
@@ -111,7 +126,7 @@ func (Engine) Probe(stackDir string) error {
 	}
 	defer os.Remove(dst.Name())
 	// Both files stay open through the clone: the ioctl needs both fds.
-	cloneErr := ficlone(dst, src)
+	cloneErr := e.cloneFile(dst, src)
 	dstCloseErr := dst.Close()
 	srcCloseErr := src.Close()
 	if cloneErr != nil {
@@ -128,13 +143,13 @@ func (Engine) Probe(stackDir string) error {
 
 // Copy implements Reflinker.Copy: a FICLONE copy of stackDir into a
 // temporary directory inside the snapshot directory, renamed to
-// ReflinkDirName when the whole walk completed (atomic publish, issue
-// #76/#78). Every entry keeps its mode, mtime and ownership, so the
+// ReflinkDirName when the whole walk completed (atomic publish).
+// Every entry keeps its mode, mtime and ownership, so the
 // restore can bring them back. The snapshot directory itself is excluded
 // from the walk. A entry on another filesystem than the stack directory
 // (a nested mount) fails the copy with a boundary error — the reflink
 // entry is unavailable and the method chain continues.
-func (Engine) Copy(ctx context.Context, stackDir string) error {
+func (e Engine) Copy(ctx context.Context, stackDir string) error {
 	rootInfo, err := statDir(stackDir, "stack directory")
 	if err != nil {
 		return err
@@ -206,7 +221,7 @@ func (Engine) Copy(ctx context.Context, stackDir string) error {
 				_ = src.Close()
 				return err
 			}
-			copyErr := ficlone(out, src)
+			copyErr := e.cloneFile(out, src)
 			outCloseErr := out.Close()
 			srcCloseErr := src.Close()
 			if copyErr != nil {
@@ -248,7 +263,7 @@ func (Engine) Copy(ctx context.Context, stackDir string) error {
 // directory) are left completely alone. Entries on other filesystems
 // than the stack directory (nested mounts) are never touched — they were
 // never part of the snapshot.
-func (Engine) Restore(ctx context.Context, stackDir string, exclude []string) error {
+func (e Engine) Restore(ctx context.Context, stackDir string, exclude []string) error {
 	excluded, err := newExcluder(exclude)
 	if err != nil {
 		return err
@@ -339,7 +354,7 @@ func (Engine) Restore(ctx context.Context, stackDir string, exclude []string) er
 				_ = in.Close()
 				return err
 			}
-			copyErr := ficlone(out, in)
+			copyErr := e.cloneFile(out, in)
 			outCloseErr := out.Close()
 			inCloseErr := in.Close()
 			if copyErr != nil {
@@ -379,7 +394,7 @@ func (Engine) Restore(ctx context.Context, stackDir string, exclude []string) er
 // Retained returns the path of a retained recovery point inside the
 // snapshot directory (the tar file or the reflink directory) left by a
 // previous failed change, or "" when there is none. The preflight of a
-// change job refuses while one exists (manual recovery first, issue #76).
+// change job refuses while one exists (manual recovery first).
 func Retained(stackDir string) string {
 	for _, name := range []string{TarFile, ReflinkDirName} {
 		p := filepath.Join(Dir(stackDir), name)
