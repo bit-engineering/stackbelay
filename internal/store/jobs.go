@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bit-engineering/stackbelay/internal/jobs"
+	"github.com/bit-engineering/stackbelay/internal/snapshot"
 )
 
 // Job triggers.
@@ -336,14 +337,20 @@ type FinalBackup struct {
 // update or compose apply that failed and was rolled back to it (the
 // rollback restored it, so it is usable). A failed backup may still have a
 // snapshot (restic reported an incomplete one), which does not count.
+// Ephemeral snapshots (tar, reflink) never count: they are deleted after
+// success or revert, so their job rows — including older ones — are
+// filtered by the snapshot name; only restic ids are lasting backups.
 func (s *Store) lastFinalSnapshots(ctx context.Context) (map[int64]FinalBackup, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT stack_id, id, type, state, finished_at FROM jobs WHERE id IN (
 		   SELECT MAX(id) FROM jobs
 		   WHERE type IN (?, ?, ?) AND snapshot_id IS NOT NULL AND finished_at IS NOT NULL
+		     AND snapshot_id NOT IN (?, ?)
 		     AND (state = ? OR COALESCE(json_extract(result, '$.rolled_back'), 0))
 		   GROUP BY stack_id)`,
-		jobs.TypeBackup, jobs.TypeUpdate, jobs.TypeComposeApply, jobs.StateSucceeded)
+		jobs.TypeBackup, jobs.TypeUpdate, jobs.TypeComposeApply,
+		snapshot.TarFile, snapshot.ReflinkDirName,
+		jobs.StateSucceeded)
 	if err != nil {
 		return nil, fmt.Errorf("listing final snapshots: %w", err)
 	}

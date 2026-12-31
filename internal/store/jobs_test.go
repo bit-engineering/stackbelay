@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/bit-engineering/stackbelay/internal/jobs"
+	"github.com/bit-engineering/stackbelay/internal/snapshot"
 )
 
 func newJob(t *testing.T, s *Store, id string, stackID int64, typ jobs.Type, at time.Time) Job {
@@ -256,9 +257,15 @@ func TestStackSummariesLastFinal(t *testing.T) {
 	add("01AAAAAAAAAAAAAAAAAAAAAAA2", web, jobs.TypeComposeApply, jobs.StateSucceeded, 2, "aaaa2222", JobResult{})
 	add("01AAAAAAAAAAAAAAAAAAAAAAA3", web, jobs.TypeUpdate, jobs.StateSucceeded, 3, "", JobResult{Unchanged: true}) // nothing new: no snapshot
 	add("01AAAAAAAAAAAAAAAAAAAAAAA4", web, jobs.TypeBackup, jobs.StateFailed, 4, "aaaa4444", JobResult{})           // incomplete snapshot
+	// Ephemeral snapshots never count as a lasting backup: they are
+	// deleted after success or revert, so these rows must not become
+	// LastFinal even though they carry a snapshot_id.
+	add("01AAAAAAAAAAAAAAAAAAAAAAA8", web, jobs.TypeUpdate, jobs.StateSucceeded, 5, snapshot.TarFile, JobResult{})
+	add("01AAAAAAAAAAAAAAAAAAAAAAA9", web, jobs.TypeUpdate, jobs.StateFailed, 6, snapshot.TarFile, JobResult{RolledBack: true})
 	add("01AAAAAAAAAAAAAAAAAAAAAAA5", db, jobs.TypeBackup, jobs.StateSucceeded, 1, "bbbb1111", JobResult{})
 	add("01AAAAAAAAAAAAAAAAAAAAAAA6", db, jobs.TypeUpdate, jobs.StateFailed, 2, "bbbb2222", JobResult{RolledBack: true})
 	add("01AAAAAAAAAAAAAAAAAAAAAAA7", db, jobs.TypeUpdate, jobs.StateFailed, 3, "bbbb3333", JobResult{}) // not rolled back
+	add("01AAAAAAAAAAAAAAAAAAAAAAA10", db, jobs.TypeComposeApply, jobs.StateSucceeded, 4, snapshot.ReflinkDirName, JobResult{})
 
 	sums, err := s.StackSummaries(ctx)
 	if err != nil || len(sums) != 2 {
