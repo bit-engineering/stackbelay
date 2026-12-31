@@ -28,19 +28,16 @@ func (s *Server) stackList(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, "listing stacks", err)
 		return
 	}
-	var perms map[int64]store.Permission
-	if !a.User.IsAdmin {
-		if perms, err = s.Store.PermissionsForUser(r.Context(), a.User.ID); err != nil {
-			s.internalError(w, r, "listing stacks", err)
-			return
-		}
+	perms, err := s.permissionsOf(r.Context(), a.User)
+	if err != nil {
+		s.internalError(w, r, "listing stacks", err)
+		return
 	}
 	page := stackListPage{ShowAll: r.URL.Query().Get("all") == "1"}
 	visible := sums[:0]
 	for _, sum := range sums {
-		p := perms[sum.ID] // zero Permission (no grant) if missing, also for admins
 		switch {
-		case !auth.Allowed(a.User, p, auth.ActionView):
+		case !perms.may(sum.ID, auth.ActionView):
 		case vanished(sum.Stack) && !page.ShowAll:
 			page.Hidden++
 		default:

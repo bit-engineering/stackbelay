@@ -43,15 +43,13 @@ func (s *Server) logStacks(ctx context.Context, user store.User) ([]store.Stack,
 	if err != nil {
 		return nil, err
 	}
-	var perms map[int64]store.Permission
-	if !user.IsAdmin {
-		if perms, err = s.Store.PermissionsForUser(ctx, user.ID); err != nil {
-			return nil, err
-		}
+	perms, err := s.permissionsOf(ctx, user)
+	if err != nil {
+		return nil, err
 	}
 	var out []store.Stack
 	for _, st := range all {
-		if auth.Allowed(user, perms[st.ID], auth.ActionLogs) {
+		if perms.may(st.ID, auth.ActionLogs) {
 			out = append(out, st)
 		}
 	}

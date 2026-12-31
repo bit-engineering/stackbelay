@@ -59,19 +59,16 @@ func (s *Server) visibleStacks(ctx context.Context) ([]overviewStack, error) {
 	if err != nil {
 		return nil, err
 	}
-	var perms map[int64]store.Permission
-	if !a.User.IsAdmin {
-		if perms, err = s.Store.PermissionsForUser(ctx, a.User.ID); err != nil {
-			return nil, err
-		}
+	perms, err := s.permissionsOf(ctx, a.User)
+	if err != nil {
+		return nil, err
 	}
 	var out []overviewStack
 	for _, sum := range sums {
-		p := perms[sum.ID] // zero Permission (no grant) if missing, also for admins
-		// A directory removed since the last discovery (issue #53) is
-		// left out at once, like one discovery already marked missing.
-		if _, found := s.stackDir(sum.Stack); sum.Present && found && auth.Allowed(a.User, p, auth.ActionView) {
-			out = append(out, overviewStack{sum: sum, perm: p})
+		// A directory removed since the last discovery is left out at
+		// once, like one discovery already marked missing.
+		if _, found := s.stackDir(sum.Stack); sum.Present && found && perms.may(sum.ID, auth.ActionView) {
+			out = append(out, overviewStack{sum: sum, perm: perms.permission(sum.ID)})
 		}
 	}
 	return out, nil
