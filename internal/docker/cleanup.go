@@ -92,46 +92,37 @@ func (c *CLI) DanglingImages(ctx context.Context) ([]DanglingImage, error) {
 }
 
 // usedImages returns the image ids of all containers, running or not.
+// usedImages lists the images the containers use. A container removed
+// between ps and inspect fails the batch inspect: the listing is retried
+// once, one container at a time, skipping the vanished ones.
 func (c *CLI) usedImages(ctx context.Context) (map[string]bool, error) {
+	used, err := c.usedImagesOnce(ctx, inspectBatch)
+	if IsNoSuchContainer(err) {
+		return c.usedImagesOnce(ctx, 1)
+	}
+	return used, err
+}
+
+// usedImagesOnce lists the used images, inspecting batch containers per
+// command (1: one at a time, skipping containers that vanished between ps
+// and inspect — the retry after a removal race).
+func (c *CLI) usedImagesOnce(ctx context.Context, batch int) (map[string]bool, error) {
 	out, err := c.run(ctx, "", "ps", "--all", "--quiet", "--no-trunc")
 	if err != nil {
 		return nil, err
 	}
-	containers := parseLines(out)
 	used := map[string]bool{}
-	for chunk := range slices.Chunk(containers, inspectBatch) {
+	for chunk := range slices.Chunk(parseLines(out), batch) {
 		out, err := c.run(ctx, "", append([]string{"container", "inspect", "--format", "{{.Image}}", "--"}, chunk...)...)
 		if err != nil {
-			// A container removed between ps and inspect: retry once.
-			if !strings.Contains(err.Error(), "No such container") {
-				return nil, err
+			if batch == 1 && IsNoSuchContainer(err) {
+				continue // vanished between ps and inspect
 			}
-			return c.usedImagesRetry(ctx)
+			return nil, err
 		}
 		for _, id := range parseLines(out) {
 			used[id] = true
 		}
-	}
-	return used, nil
-}
-
-// usedImagesRetry is usedImages after a race with a removed container: one
-// container at a time, skipping vanished ones.
-func (c *CLI) usedImagesRetry(ctx context.Context) (map[string]bool, error) {
-	out, err := c.run(ctx, "", "ps", "--all", "--quiet", "--no-trunc")
-	if err != nil {
-		return nil, err
-	}
-	used := map[string]bool{}
-	for _, id := range parseLines(out) {
-		img, err := c.run(ctx, "", "container", "inspect", "--format", "{{.Image}}", "--", id)
-		if err != nil {
-			if strings.Contains(err.Error(), "No such container") {
-				continue
-			}
-			return nil, err
-		}
-		used[strings.TrimSpace(string(img))] = true
 	}
 	return used, nil
 }

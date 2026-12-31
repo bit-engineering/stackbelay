@@ -75,7 +75,11 @@ func (c *CLI) run(ctx context.Context, dir string, args ...string) ([]byte, erro
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("docker %s: %w: %s", strings.Join(args[:min(len(args), 4)], " "), err, strutil.Tail(stderr.String()))
+		return nil, &Error{
+			Op:     strings.Join(args[:min(len(args), 4)], " "),
+			Err:    err,
+			Stderr: strutil.Tail(stderr.String()),
+		}
 	}
 	return stdout.Bytes(), nil
 }
@@ -184,7 +188,7 @@ type imageInfo struct {
 func (c *CLI) imageInfo(ctx context.Context, dir, imageID string) (imageInfo, error) {
 	out, err := c.run(ctx, dir, "image", "inspect", imageID)
 	if err != nil {
-		if strings.Contains(err.Error(), "No such image") {
+		if IsNoSuchImage(err) {
 			return imageInfo{ID: imageID}, nil
 		}
 		return imageInfo{}, err
@@ -440,7 +444,7 @@ func (c *CLI) ImageExists(ctx context.Context, ref string) (bool, error) {
 		return false, fmt.Errorf("invalid image reference %q", ref)
 	}
 	if _, err := c.run(ctx, "", "image", "inspect", "--format", "{{.Id}}", "--", ref); err != nil {
-		if strings.Contains(err.Error(), "No such image") {
+		if IsNoSuchImage(err) {
 			return false, nil
 		}
 		return false, err

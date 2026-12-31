@@ -82,7 +82,7 @@ func (c *CLI) ConfiguredImages(ctx context.Context, dir string, services []strin
 			switch {
 			case err == nil:
 				id = strings.TrimSpace(string(out))
-			case strings.Contains(err.Error(), "No such image"):
+			case IsNoSuchImage(err):
 				id = ""
 			default:
 				return nil, err
@@ -371,7 +371,7 @@ func firstLine(s string) string {
 func (c *CLI) localImage(ctx context.Context, dir, imageID string) (localImage, error) {
 	out, err := c.run(ctx, dir, "image", "inspect", "--", imageID)
 	if err != nil {
-		if strings.Contains(err.Error(), "No such image") {
+		if IsNoSuchImage(err) {
 			return localImage{}, nil
 		}
 		return localImage{}, err

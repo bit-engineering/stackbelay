@@ -77,6 +77,11 @@ func IsImageNotFound(err error) bool {
 		return false
 	}
 	msg := err.Error()
+	if stderr, ok := stderrOf(err); ok {
+		// A docker *Error: the wording lives in stderr; the operation and
+		// the exec error never contain it.
+		msg = stderr
+	}
 	return strings.Contains(msg, "manifest unknown") ||
 		(strings.Contains(msg, "manifest for ") && strings.Contains(msg, " not found"))
 }

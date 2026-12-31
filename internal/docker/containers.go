@@ -205,7 +205,7 @@ func (c *CLI) RunContainer(ctx context.Context, spec ContainerSpec) (string, err
 func (c *CLI) InspectContainer(ctx context.Context, name string) (ContainerState, error) {
 	out, err := c.run(ctx, "", "container", "inspect", "--format", "{{json .State}}", "--", name)
 	if err != nil {
-		if isNoSuchContainer(err) {
+		if IsNoSuchContainer(err) {
 			return ContainerState{}, nil
 		}
 		return ContainerState{}, err
@@ -223,7 +223,7 @@ func (c *CLI) InspectContainer(ctx context.Context, name string) (ContainerState
 // RemoveContainer removes a finished container. A missing container is not
 // an error.
 func (c *CLI) RemoveContainer(ctx context.Context, name string) error {
-	if _, err := c.run(ctx, "", "container", "rm", "--", name); err != nil && !isNoSuchContainer(err) {
+	if _, err := c.run(ctx, "", "container", "rm", "--", name); err != nil && !IsNoSuchContainer(err) {
 		return err
 	}
 	return nil
@@ -248,10 +248,6 @@ func (c *CLI) NetworkConnect(ctx context.Context, network, container string) err
 	}
 	_, err := c.run(ctx, "", "network", "connect", network, container)
 	return err
-}
-
-func isNoSuchContainer(err error) bool {
-	return strings.Contains(strings.ToLower(err.Error()), "no such container")
 }
 
 // InspectSelf returns image and mounts of the container with the given id
