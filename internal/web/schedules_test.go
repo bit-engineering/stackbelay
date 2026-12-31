@@ -150,7 +150,7 @@ func TestSchedules(t *testing.T) {
 		t.Errorf("update input not kept:\n%s", r.body)
 	}
 
-	audit, err := e.st.ListAudit(ctx, 50)
+	audit, err := e.st.ListAuditBefore(ctx, 0, 50)
 	if err != nil {
 		t.Fatal(err)
 	}

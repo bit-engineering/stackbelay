@@ -217,7 +217,7 @@ func TestRepositoryAdmin(t *testing.T) {
 	expect(t, e.get("/admin/repositories/999"), http.StatusNotFound, "")
 	expect(t, e.get("/admin/repositories/x"), http.StatusNotFound, "")
 
-	entries, _ := e.st.ListAudit(ctx, 100)
+	entries, _ := e.st.ListAuditBefore(ctx, 0, 100)
 	counts := map[string]int{}
 	for _, a := range entries {
 		counts[a.Action]++

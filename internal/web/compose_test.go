@@ -317,7 +317,7 @@ func TestComposeEditor(t *testing.T) {
 	if actions["job.create"] != 5 {
 		t.Fatalf("audit %v", actions)
 	}
-	entries, _ := e.st.ListAudit(ctx, 100)
+	entries, _ := e.st.ListAuditBefore(ctx, 0, 100)
 	for _, en := range entries {
 		if strings.Contains(en.Detail, "nginx") || strings.Contains(en.Detail, "TAG=") {
 			t.Fatal("audit contains the file content")

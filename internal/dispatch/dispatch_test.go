@@ -282,7 +282,7 @@ func TestDispatchLifecycle(t *testing.T) {
 	}
 
 	actions := 0
-	entries, _ := e.st.ListAudit(ctx, 100)
+	entries, _ := e.st.ListAuditBefore(ctx, 0, 100)
 	for _, a := range entries {
 		if a.Action == "job.finish" {
 			actions++

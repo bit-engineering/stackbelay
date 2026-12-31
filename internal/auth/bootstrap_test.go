@@ -94,7 +94,7 @@ func TestInitialAdminLifecycle(t *testing.T) {
 		t.Fatal("own password was overwritten")
 	}
 
-	audit, _ := st.ListAudit(ctx, 10)
+	audit, _ := st.ListAuditBefore(ctx, 0, 10)
 	if len(audit) != 2 || audit[1].Action != "admin.bootstrap" || audit[0].Action != "admin.password_regenerated" {
 		t.Fatalf("unexpected audit log %+v", audit)
 	}

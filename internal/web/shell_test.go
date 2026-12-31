@@ -245,7 +245,7 @@ func TestShellSession(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	entries, _ := e.st.ListAudit(context.Background(), 100)
+	entries, _ := e.st.ListAuditBefore(context.Background(), 0, 100)
 	for _, en := range entries {
 		if strings.Contains(en.Detail, "ls") && strings.HasPrefix(en.Action, "shell.") {
 			t.Fatal("keystrokes in the audit log")

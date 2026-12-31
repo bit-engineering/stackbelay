@@ -113,7 +113,7 @@ func TestAudit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := s.ListAudit(ctx, 10)
+	got, err := s.ListAuditBefore(ctx, 0, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

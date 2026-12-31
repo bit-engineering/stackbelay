@@ -150,7 +150,7 @@ func TestImportStack(t *testing.T) {
 // auditDetails returns the details of all audit entries.
 func auditDetails(t *testing.T, st *store.Store) []string {
 	t.Helper()
-	entries, err := st.ListAudit(context.Background(), 1000)
+	entries, err := st.ListAuditBefore(context.Background(), 0, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}

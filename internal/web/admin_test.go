@@ -113,7 +113,7 @@ func TestAdminAudit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	total, _ := e.st.ListAudit(ctx, 10000)
+	total, _ := e.st.ListAuditBefore(ctx, 0, 10000)
 	seen, path := 0, "/admin/audit"
 	for pages := 0; path != ""; pages++ {
 		if pages > 5 {

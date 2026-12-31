@@ -93,7 +93,7 @@ func TestGlobalLogs(t *testing.T) {
 		t.Errorf("FollowLogs calls: %v %v", fake.dirs, fake.sinces)
 	}
 	fake.mu.Unlock()
-	entries, _ := e.st.ListAudit(ctx, 100)
+	entries, _ := e.st.ListAuditBefore(ctx, 0, 100)
 	global := 0
 	for _, a := range entries {
 		if a.Action == "stack.logs" && a.Detail == "global log view" {

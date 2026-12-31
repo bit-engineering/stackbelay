@@ -143,7 +143,7 @@ func TestFire(t *testing.T) {
 			j.RequestedBy != 0 {
 			t.Errorf("job = %+v", j)
 		}
-		audit, err := e.st.ListAudit(ctx, 10)
+		audit, err := e.st.ListAuditBefore(ctx, 0, 10)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -171,7 +171,7 @@ func TestFire(t *testing.T) {
 				t.Errorf("job %d = %+v, options want %+v", i, j, want[i])
 			}
 		}
-		audit, _ := e.st.ListAudit(ctx, 10)
+		audit, _ := e.st.ListAuditBefore(ctx, 0, 10)
 		if len(audit) != 2 || !strings.Contains(audit[0].Detail+audit[1].Detail, "scheduled update") {
 			t.Errorf("audit = %+v", audit)
 		}
@@ -184,7 +184,7 @@ func TestFire(t *testing.T) {
 		if len(got) != 1 || got[0].StackID != 0 || got[0].Type != jobs.TypeCleanup || got[0].Trigger != store.TriggerSchedule {
 			t.Fatalf("submitted %+v", got)
 		}
-		audit, _ := e.st.ListAudit(ctx, 10)
+		audit, _ := e.st.ListAuditBefore(ctx, 0, 10)
 		if len(audit) != 1 || audit[0].StackID != 0 || !strings.Contains(audit[0].Detail, "scheduled cleanup") {
 			t.Errorf("audit = %+v", audit)
 		}
@@ -227,7 +227,7 @@ func TestFire(t *testing.T) {
 			if got := e.queue.submitted(); len(got) != 0 {
 				t.Errorf("submitted %+v, want nothing", got)
 			}
-			if audit, _ := e.st.ListAudit(ctx, 10); len(audit) != 0 {
+			if audit, _ := e.st.ListAuditBefore(ctx, 0, 10); len(audit) != 0 {
 				t.Errorf("audit = %+v, want nothing", audit)
 			}
 		})

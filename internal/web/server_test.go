@@ -246,7 +246,7 @@ func TestLoginPasswordChangeLogout(t *testing.T) {
 	expect(t, e.login(e.client, "admin", newPw), http.StatusSeeOther, "/")
 	expect(t, e.get("/"), http.StatusOK, "")
 
-	entries, _ := e.st.ListAudit(context.Background(), 100)
+	entries, _ := e.st.ListAuditBefore(context.Background(), 0, 100)
 	actions := map[string]int{}
 	for _, a := range entries {
 		actions[a.Action]++

@@ -37,11 +37,6 @@ func (s *Store) AddAudit(ctx context.Context, e AuditEntry) error {
 	return nil
 }
 
-// ListAudit returns the newest entries first.
-func (s *Store) ListAudit(ctx context.Context, limit int) ([]AuditEntry, error) {
-	return s.ListAuditBefore(ctx, 0, limit)
-}
-
 // ListAuditBefore returns up to limit entries with an id below before
 // (0 = from the newest), newest first. The id of the last entry is the
 // before of the next page.

@@ -366,7 +366,7 @@ func TestUserManagement(t *testing.T) {
 
 func auditActions(t *testing.T, st *store.Store) map[string]int {
 	t.Helper()
-	entries, err := st.ListAudit(context.Background(), 1000)
+	entries, err := st.ListAuditBefore(context.Background(), 0, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
