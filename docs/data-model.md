@@ -31,7 +31,8 @@ CREATE TABLE stacks (
   repository_id INTEGER REFERENCES repositories(id), -- migration 0018 (issue #39): NULL = no repository
   backup_intent TEXT NOT NULL DEFAULT 'required', -- migration 0022 (issue #51): 'required' | 'not_needed'
   run_intent  TEXT NOT NULL DEFAULT 'always',     -- migration 0022: 'always' | 'on_demand' | 'standby'
-  standby_note TEXT NOT NULL DEFAULT ''           -- migration 0022: admin note, kept only while run_intent = 'standby'
+  standby_note TEXT NOT NULL DEFAULT '',           -- migration 0022: admin note, kept only while run_intent = 'standby'
+  rollback_methods TEXT NOT NULL DEFAULT 'restic,reflink,tar' -- migration 0025 (issue #76): the rollback-method list of change jobs, canonical order restic -> reflink -> tar -> none; 'none' only behind STACKBELAY_ALLOW_NO_BACKUP
 );
 
 CREATE TABLE repositories (                 -- global since migration 0018 (issue #39); stacks pick one
@@ -76,8 +77,7 @@ CREATE TABLE schedules (
   -- migration 0008:
   job_type    TEXT NOT NULL DEFAULT 'backup' CHECK (job_type IN ('backup', 'update', 'cleanup')),
   -- rollback_in_place (0008) was dropped by migration 0014 (issue #33: every rollback runs in place)
-  -- migration 0010:
-  no_backup   INTEGER NOT NULL DEFAULT 0,   -- updates: "no backup, no rollback" confirmed (stack had no repository)
+  -- no_backup (migration 0010) was dropped by migration 0025 (issue #76/#77): the opt-in moved into the stack's rollback-method list
   CHECK ((stack_id IS NULL) = (job_type = 'cleanup'))   -- migration 0011
 );
 
@@ -88,7 +88,7 @@ CREATE TABLE jobs (
   trigger       TEXT NOT NULL,              -- manual | schedule
   requested_by  INTEGER REFERENCES users(id), -- NULL for schedule
   state         TEXT NOT NULL,              -- queued | running | succeeded | failed | cancelled
-  options       TEXT NOT NULL DEFAULT '{}', -- JSON (snapshot id, no_backup, ...)
+  options       TEXT NOT NULL DEFAULT '{}', -- JSON (snapshot id, restore and compose options, ...)
   snapshot_id   TEXT,
   error         TEXT,
   queued_at     TEXT NOT NULL,

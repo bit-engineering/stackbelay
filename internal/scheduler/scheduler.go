@@ -150,8 +150,10 @@ func (s *Scheduler) Reload(ctx context.Context) error {
 // itself reports its result.
 //
 // Scheduled updates always run "only if new": a schedule never stops or
-// backs up a stack when no image changed. Without a repository they fail
-// (there is no one to confirm an update without backup).
+// backs up a stack when no image changed. Without a repository the restic
+// entry of the stack's rollback-method list is skipped and the ephemeral
+// entries (reflink, tar) provide the rollback point; with no entry
+// available the job fails at start.
 func (s *Scheduler) Fire(ctx context.Context, scheduleID int64) {
 	log := s.Logger.With("schedule_id", scheduleID)
 	sc, err := s.Store.ScheduleByID(ctx, scheduleID)

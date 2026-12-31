@@ -205,8 +205,8 @@
         <button type="button" class="secondary" data-move-credentials hidden disabled>Move user and password to variables</button>
       </span>
     </label>
-    <p class="hint">A restic repository string. SFTP and local paths need SSH keys or mounts that the worker
-      containers do not have.</p>
+    <p class="hint">A restic repository string. Local paths must lie inside a directory mounted into the manager
+      (workers inherit its mounts); SFTP needs its SSH keys and known_hosts mounted the same way.</p>
     <table class="env">
       <thead><tr><th>Variable</th><th>Value</th><th><span class="visually-hidden">Remove</span></th></tr></thead>
       <tbody data-env-rows>

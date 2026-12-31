@@ -165,8 +165,9 @@ server, S3 and Other (any location plus allow-listed variables,
 not stored. Secret values (`restic.IsSecretEnvVar`) and the password are
 never sent to the browser: an empty field keeps the stored value. A
 `user:password` in a `rest:` URL is moved into the REST fields, never
-stored in the location. SFTP and local paths are not offered (workers have
-no SSH keys or mounts for them).
+stored in the location. Local paths must lie inside a directory mounted
+into the manager — workers inherit its mounts — and SFTP needs its SSH
+keys and known_hosts mounted the same way.
 
 **Locks** (issue #46). The owner's `forget`/`prune`/`check` lock the
 repository exclusively. Workers run restic with `--retry-lock`

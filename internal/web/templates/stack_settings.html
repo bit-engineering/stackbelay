@@ -115,8 +115,8 @@
   {{- end}}
 
   {{- if and .Schedules (not .Repo.Exists)}}
-  <p class="warning">This stack has no repository: scheduled backups fail until one is added. Scheduled updates run
-    without backup and without rollback if that was confirmed for the schedule, otherwise they fail.</p>
+  <p class="warning">This stack has no repository: scheduled backups fail until one is added. Scheduled updates skip
+    the restic entry of the stack's rollback-method list and use the ephemeral entries (reflink, tar) instead.</p>
   {{- end}}
   {{- if .Schedules}}
   <table>
