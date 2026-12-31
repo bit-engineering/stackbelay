@@ -1,16 +1,16 @@
 # Testing
 
-> **Audience:** anyone running tests — humans and coding agents. The gate commands are **placeholders**: each repo fills them in during setup (the setup agent asks the maintainer or reads the repo's CI config).
+> **Audience:** anyone running tests — humans and coding agents. The gate commands below are filled in for this repo from its CI config (`.github/workflows/ci.yml`); the template's placeholders are filled in during setup (the setup agent asks the maintainer or reads the repo's CI config).
 
 **Run all gates before every push.**
 
-## Gates (fill in per repo during setup)
+## Gates
 
-- Unit tests: `<command>`
-- Lint: `<command>` — zero warnings required
-- Format check: `<command>`
-- Integration / e2e suites, if any: `<command>` — never run suites concurrently if they share resources (ports, docker networks)
+- Unit tests: `go test ./... -count=1` (CI runs `go test -race ./...`)
+- Lint: `golangci-lint run ./...` — zero issues required (CI pins v2.15.0)
+- Format check: `gofmt -l internal/ cmd/` — empty output required; `go vet ./...` clean
+- Integration / e2e suites, if any: `go test -tags integration ./... -count=1` (CI runs `go test -race -tags integration ./internal/restic/`, needs restic installed) — never run suites concurrently if they share resources (ports, docker networks)
 
-## This repo (conventions)
+## This repo (stackbelay)
 
-Docs and shell scripts only. Gates before every push: `bash scripts/test-conventions-sync.sh` — 13 assertions, end-to-end against a scratch project (clean apply, version-row release classification, TOCTOU/diff-head pinning, conflict warning, no-changes case, `[project]` files untouched, advance-without-check error) — plus `bash -n` on each script. The test script runs before every change to `scripts/conventions-sync.sh`. Changes are reviewed in chat and recorded in the decision log (issue #1).
+Go service (manager + worker) with a web UI. Gates before every push, the same commands as CI: `go vet ./...`, `go test -race ./...`, `go test -race -tags integration ./internal/restic/` (restic installed), `golangci-lint run ./...` — plus the release image keeps building (`docker build -f deploy/Dockerfile .`). The local e2e scripts in `scripts/e2e-*.sh` run against docker (demo stack, update, dispatch, migrate, self-restore) and share docker networks, so never run them concurrently. The reflink snapshot tests skip on filesystems without FICLONE support (ext4); run them with TMPDIR on a loopback btrfs/xfs mount to exercise the copy/restore path.
