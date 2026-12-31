@@ -12,9 +12,8 @@
 # openssl. Needs Docker Engine (not Docker Desktop's WSL integration, see
 # docs/architecture.md). Pulls golang:1.26-alpine, docker:29-cli and busybox:1.36.
 # Usage: scripts/e2e-self.sh     (KEEP=1 keeps everything, PORT=18100 sets the port)
-set -euo pipefail
+. "$(dirname "$0")/lib/e2e.sh"
 
-cd "$(dirname "$0")/.."
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/stackbelay-e2e-self.XXXXXX")"
 ROOT="$WORK/stacks"
 # The stack name is the directory name and, as for every stack, also the
@@ -29,14 +28,7 @@ B="http://127.0.0.1:$PORT"
 JAR="$WORK/cookies"
 PROJECT="$NAME"
 CONTAINER="$NAME-manager-1"
-
-pass() { printf '  \033[32mok\033[0m   %s\n' "$*"; }
-fail() {
-	printf '  \033[31mFAIL\033[0m %s\n' "$*"
-	echo "manager log: docker logs $CONTAINER (run with KEEP=1 to keep it)"
-	exit 1
-}
-step() { printf '\n== %s\n' "$*"; }
+FAIL_HINT="manager log: docker logs $CONTAINER (run with KEEP=1 to keep it)"
 
 compose() { docker compose --project-directory "$SELF" "$@"; }
 cleanup() {
@@ -52,22 +44,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-c() { curl -sS -c "$JAR" -b "$JAR" "$@"; }
 # job_ids: ids of all job directories (they belong to root: list them in a container).
 job_ids() {
 	docker run --rm -v "$ROOT:/r:ro" busybox:1.36 sh -c "ls /r/$NAME/data/jobs 2>/dev/null" |
 		grep -E '^[0-9A-Z]{26}$' | sort -u || true
-}
-# job_state <job path>: state badge of the job page ("" while the manager is down).
-job_state() { c "$B$1" 2>/dev/null | grep -o 'badge [a-z]*">[a-z]*' | head -1 | sed 's/.*>//' || true; }
-wait_job() { # <job path> -> final state; the manager may be down in between
-	local s
-	for _ in $(seq 1 150); do
-		s="$(job_state "$1")"
-		case "$s" in succeeded | failed | cancelled) echo "$s"; return ;; esac
-		sleep 2
-	done
-	echo timeout
 }
 wait_healthy() {
 	for _ in $(seq 1 60); do curl -sf "$B/healthz" >/dev/null 2>&1 && return; sleep 1; done
@@ -120,7 +100,8 @@ pass "repository initialized and chosen"
 step "self-backup"
 BACKUP="$(c -o /dev/null -w '%{redirect_url}' --data-urlencode "csrf_token=$T" "$B/stacks/$NAME/backup")"
 BACKUP="${BACKUP#"$B"}"
-S="$(wait_job "$BACKUP")"
+# 150 tries: the manager restarts during the job and may be down in between.
+S="$(wait_job "$BACKUP" 150)"
 [[ "$S" == succeeded ]] || fail "self-backup: $S"
 pass "self-backup succeeded ($BACKUP); manager restarted, session kept"
 
@@ -137,7 +118,7 @@ SNAP="$(c "$B/stacks/$NAME/backups" | grep -o 'restore?snapshot=[0-9a-f]*' | hea
 RESTORE="$(c -o /dev/null -w '%{redirect_url}' --data-urlencode "csrf_token=$T" -d "snapshot_id=$SNAP" \
 	-d safety_snapshot=on -d start=on "$B/stacks/$NAME/restore")"
 RESTORE="${RESTORE#"$B"}"
-S="$(wait_job "$RESTORE")"
+S="$(wait_job "$RESTORE" 150)"
 [[ "$S" == succeeded ]] || fail "self-restore: '$S' (job page after restart: $(c -o /dev/null -w '%{http_code}' "$B$RESTORE"))"
 pass "self-restore succeeded and is known to the restarted manager ($RESTORE)"
 

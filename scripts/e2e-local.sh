@@ -6,18 +6,13 @@
 #
 # Requirements: docker (with compose plugin) usable without sudo, restic >= 0.17, go.
 # Usage: scripts/e2e-local.sh            (KEEP=1 keeps the temp directory)
-set -euo pipefail
+. "$(dirname "$0")/lib/e2e.sh"
 
-cd "$(dirname "$0")/.."
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/stackbelay-e2e.XXXXXX")"
 ROOT="$WORK/stacks"
 STACK=e2e-web
 DIR="$ROOT/$STACK"
 PROJECT="$STACK" # compose project name = directory name
-
-pass() { printf '  \033[32mok\033[0m   %s\n' "$*"; }
-fail() { printf '  \033[31mFAIL\033[0m %s\n' "$*"; exit 1; }
-step() { printf '\n== %s\n' "$*"; }
 
 cleanup() {
 	if [[ "${KEEP:-0}" == 1 ]]; then
@@ -29,23 +24,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Value of a JSON field from the worker log line with the given msg.
-log_field() { # file msg field
-	python3 -I -c '
-import json, sys
-for line in open(sys.argv[1]):
-    try: rec = json.loads(line)
-    except ValueError: continue
-    if rec.get("msg") == sys.argv[2]: print(rec.get(sys.argv[3], ""))
-' "$1" "$2" "$3"
-}
-
-state() { # service -> container state ("" if none)
-	docker compose --project-directory "$DIR" ps --all --format '{{.Service}} {{.State}}' |
-		awk -v s="$1" '$1 == s { print $2 }'
-}
-
 step "build worker"
+mkdir -p bin
 go build -o bin/worker ./cmd/worker
 pass "bin/worker"
 

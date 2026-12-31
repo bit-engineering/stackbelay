@@ -12,9 +12,8 @@
 #
 # Requirements: docker (with compose plugin) usable without sudo, restic >= 0.17, go.
 # Usage: scripts/e2e-migrate.sh          (KEEP=1 keeps the temp directory)
-set -euo pipefail
+. "$(dirname "$0")/lib/e2e.sh"
 
-cd "$(dirname "$0")/.."
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/stackbelay-e2e-migrate.XXXXXX")"
 ROOT_A="$WORK/host-a/stacks"
 ROOT_B="$WORK/host-b/srv" # another path: only the stack name must match
@@ -22,10 +21,6 @@ STACK=e2e-move
 DIR_A="$ROOT_A/$STACK"
 DIR_B="$ROOT_B/$STACK"
 PROJECT="$STACK"
-
-pass() { printf '  \033[32mok\033[0m   %s\n' "$*"; }
-fail() { printf '  \033[31mFAIL\033[0m %s\n' "$*"; exit 1; }
-step() { printf '\n== %s\n' "$*"; }
 
 cleanup() {
 	if [[ "${KEEP:-0}" == 1 ]]; then
@@ -36,17 +31,6 @@ cleanup() {
 	rm -rf "$WORK"
 }
 trap cleanup EXIT
-
-# Value of a JSON field from the worker log line with the given msg.
-log_field() { # file msg field
-	python3 -I -c '
-import json, sys
-for line in open(sys.argv[1]):
-    try: rec = json.loads(line)
-    except ValueError: continue
-    if rec.get("msg") == sys.argv[2]: print(rec.get(sys.argv[3], ""))
-' "$1" "$2" "$3"
-}
 
 # worker on host A or B: separate stacks roots and host names, one repository.
 on_a() { STACKS_ROOT="$ROOT_A" STACKBELAY_HOSTNAME=host-a ./bin/worker "$@"; }
@@ -61,6 +45,7 @@ backup_a() { # value -> snapshot id; A runs, is backed up, then taken down
 }
 
 step "build worker"
+mkdir -p bin
 go build -o bin/worker ./cmd/worker
 pass "bin/worker"
 

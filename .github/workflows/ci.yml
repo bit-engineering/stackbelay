@@ -49,6 +49,29 @@ jobs:
             mkdir -p /mnt/b; mount -o loop /tmp/b.img /mnt/b; \
             TMPDIR=/mnt/b go test ./internal/snapshot/ -run Reflink -count=1 -v'
 
+  e2e:
+    # The worker end-to-end scripts against the runner's Docker daemon.
+    # restic comes from the official release binary: the ubuntu apt
+    # package (0.16.x) is older than the scripts require (>= 0.17).
+    # e2e-dispatch and e2e-self stay manual (manager ports, image
+    # builds). Never run the scripts concurrently (shared docker
+    # networks) — they run sequentially here.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install restic
+        run: |
+          curl -sSL https://github.com/restic/restic/releases/download/v0.18.1/restic_0.18.1_linux_amd64.bz2 | bunzip2 > "$RUNNER_TEMP/restic"
+          chmod +x "$RUNNER_TEMP/restic"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - run: scripts/e2e-local.sh
+      - run: scripts/e2e-update.sh
+      - run: scripts/e2e-migrate.sh
+
   image:
     # The release image must keep building (not pushed here).
     runs-on: ubuntu-latest

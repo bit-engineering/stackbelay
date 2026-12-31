@@ -12,9 +12,8 @@
 # Docker Desktop (WSL integration) loses the bind mounts of containers that
 # the worker stopped (see docs/architecture.md); there the test stack has no
 # bind mount and the in-container data check is skipped.
-set -euo pipefail
+. "$(dirname "$0")/lib/e2e.sh"
 
-cd "$(dirname "$0")/.."
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/stackbelay-e2e-dispatch.XXXXXX")"
 ROOT="$WORK/stacks"
 STACK=e2edispatch
@@ -25,14 +24,7 @@ PORT="${PORT:-18090}"
 B="http://127.0.0.1:$PORT"
 JAR="$WORK/cookies"
 MANAGER_PID=""
-
-pass() { printf '  \033[32mok\033[0m   %s\n' "$*"; }
-fail() {
-	printf '  \033[31mFAIL\033[0m %s\n' "$*"
-	echo "manager log: $WORK/manager.log (run with KEEP=1 to keep it)"
-	exit 1
-}
-step() { printf '\n== %s\n' "$*"; }
+FAIL_HINT="manager log: $WORK/manager.log (run with KEEP=1 to keep it)"
 
 cleanup() {
 	[[ -n "$MANAGER_PID" ]] && kill "$MANAGER_PID" 2>/dev/null || true
@@ -51,19 +43,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-c() { curl -sS -c "$JAR" -b "$JAR" "$@"; }
-state() { docker compose --project-directory "$DIR" ps --all --format '{{.Service}} {{.State}}' | awk -v s="$1" '$1 == s { print $2 }'; }
-# job_state <job path>: state badge of the job page.
-job_state() { c "$B$1" | grep -o 'badge [a-z]*">[a-z]*' | head -1 | sed 's/.*>//'; }
-wait_job() { # <job path> -> final state
-	local s
-	for _ in $(seq 1 120); do
-		s="$(job_state "$1")"
-		case "$s" in succeeded | failed | cancelled) echo "$s"; return ;; esac
-		sleep 2
-	done
-	echo timeout
-}
 job_error() { c "$B$1" | grep -o 'class="error" role="alert">[^<]*' | sed 's/.*>//' || true; }
 
 DESKTOP=0
