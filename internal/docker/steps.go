@@ -8,6 +8,8 @@ import (
 	"io"
 	"os/exec"
 	"strings"
+
+	"github.com/bit-engineering/stackbelay/internal/strutil"
 )
 
 // ComposeStep is one step that "docker compose --progress json" reports
@@ -61,7 +63,7 @@ func (c *CLI) composeSteps(ctx context.Context, dir string, args ...string) erro
 		c.Steps(step)
 	}
 	if err := cmd.Wait(); err != nil {
-		return fmt.Errorf("%s: %w: %s", name, err, tail(strings.Join(other, "\n")))
+		return fmt.Errorf("%s: %w: %s", name, err, strutil.Tail(strings.Join(other, "\n")))
 	}
 	return nil
 }

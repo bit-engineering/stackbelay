@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/bit-engineering/stackbelay/internal/strutil"
 )
 
 // ErrInvalidCompose marks a compose file that "docker compose config"
@@ -91,7 +93,7 @@ func (c *CLI) ValidateCompose(ctx context.Context, dir, name string, content, en
 		if msg == "" {
 			msg = exitErr.Error()
 		}
-		return fmt.Errorf("%w: %s", ErrInvalidCompose, tail(msg))
+		return fmt.Errorf("%w: %s", ErrInvalidCompose, strutil.Tail(msg))
 	default:
 		return fmt.Errorf("validating compose file: %w", err)
 	}

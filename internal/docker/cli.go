@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/bit-engineering/stackbelay/internal/strutil"
 )
 
 // CLI implements Client by running the docker CLI. All commands are run with
@@ -73,7 +75,7 @@ func (c *CLI) run(ctx context.Context, dir string, args ...string) ([]byte, erro
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("docker %s: %w: %s", strings.Join(args[:min(len(args), 4)], " "), err, tail(stderr.String()))
+		return nil, fmt.Errorf("docker %s: %w: %s", strings.Join(args[:min(len(args), 4)], " "), err, strutil.Tail(stderr.String()))
 	}
 	return stdout.Bytes(), nil
 }
@@ -560,14 +562,4 @@ func parseLines(out []byte) []string {
 		}
 	}
 	return lines
-}
-
-// tail returns the last part of s, for error messages.
-func tail(s string) string {
-	s = strings.TrimSpace(s)
-	const max = 2000
-	if len(s) > max {
-		return "..." + s[len(s)-max:]
-	}
-	return s
 }

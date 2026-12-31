@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bit-engineering/stackbelay/internal/strutil"
 )
 
 // MaxLogLineBytes is the length at which a log line is cut; the rest of
@@ -97,7 +99,7 @@ func (c *CLI) FollowLogs(ctx context.Context, dir string, tailLines int, since t
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case waitErr != nil:
-		return fmt.Errorf("docker compose logs: %w: %s", waitErr, tail(stderr.String()))
+		return fmt.Errorf("docker compose logs: %w: %s", waitErr, strutil.Tail(stderr.String()))
 	}
 	return nil
 }

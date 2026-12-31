@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/bit-engineering/stackbelay/internal/strutil"
 )
 
 // PullStatus is the progress of "docker compose pull" (see CLI.Pulling).
@@ -180,7 +182,7 @@ func (c *CLI) pullWithProgress(ctx context.Context, dir string, services []strin
 	err = cmd.Wait()
 	c.Pulling(tracker.status(now()))
 	if err != nil {
-		return fmt.Errorf("docker compose pull: %w: %s", err, tail(strings.Join(other, "\n")))
+		return fmt.Errorf("docker compose pull: %w: %s", err, strutil.Tail(strings.Join(other, "\n")))
 	}
 	return nil
 }

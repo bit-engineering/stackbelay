@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/bit-engineering/stackbelay/internal/strutil"
 )
 
 // Mount is one mount of a container.
@@ -187,7 +189,7 @@ func (c *CLI) RunContainer(ctx context.Context, spec ContainerSpec) (string, err
 	if err := cmd.Run(); err != nil {
 		// stderr comes from docker itself; the values are not on the
 		// command line, but redact them anyway in case docker echoes one.
-		msg := tail(stderr.String())
+		msg := strutil.Tail(stderr.String())
 		for _, v := range spec.Env {
 			if len(v) >= 4 {
 				msg = strings.ReplaceAll(msg, v, "[REDACTED]")

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/bit-engineering/stackbelay/internal/snapshot"
+	"github.com/bit-engineering/stackbelay/internal/strutil"
 )
 
 // CLI implements Runner by running the restic binary.
@@ -186,7 +187,7 @@ func (c *CLI) runJSON(ctx context.Context, repo Repo, onLine func([]byte), args 
 	// newline can be flushed now.
 	stderr.flush()
 	if waitErr != nil {
-		return &Error{Op: args[0], Err: waitErr, Stderr: redact(tail(stderr.String()), repo)}
+		return &Error{Op: args[0], Err: waitErr, Stderr: redact(strutil.Tail(stderr.String()), repo)}
 	}
 	if scanErr != nil {
 		return fmt.Errorf("reading restic %s output: %w", args[0], scanErr)
@@ -577,15 +578,6 @@ func parseNodeLine(line []byte) (Node, bool) {
 func redact(s string, repo Repo) string {
 	for _, val := range SecretValues(repo.Env) {
 		s = strings.ReplaceAll(s, val, "[REDACTED]")
-	}
-	return s
-}
-
-func tail(s string) string {
-	s = strings.TrimSpace(s)
-	const max = 2000
-	if len(s) > max {
-		return "..." + s[len(s)-max:]
 	}
 	return s
 }
