@@ -380,3 +380,80 @@ func TestComposeEditorUnavailable(t *testing.T) {
 	}
 	_ = store.Job{}
 }
+
+// mergeSubmission: the pure per-file merge of the compose editor
+// (conflicts outrank invalid content; the typed text is always kept).
+func TestMergeSubmission(t *testing.T) {
+	base := composeFile{Key: fieldCompose, Name: "compose.yml", Content: "old", BaseSHA256: "aaa"}
+
+	t.Run("unchanged", func(t *testing.T) {
+		res := mergeSubmission(base, "old", "aaa")
+		if res.problem != 0 || res.file.Changed || res.file.Problem != "" {
+			t.Errorf("unchanged: %+v", res)
+		}
+	})
+	t.Run("changed clean", func(t *testing.T) {
+		res := mergeSubmission(base, "new", "aaa")
+		if res.problem != 0 || !res.file.Changed || res.file.Content != "new" || res.file.BaseSHA256 != "aaa" {
+			t.Errorf("changed: %+v", res)
+		}
+	})
+	t.Run("conflict changed outranks", func(t *testing.T) {
+		res := mergeSubmission(base, "new", "bbb")
+		if res.problem != 2 || !strings.Contains(res.file.Problem, "was changed") {
+			t.Errorf("conflict: %+v", res)
+		}
+		if res.file.Content != "new" {
+			t.Error("typed text not kept")
+		}
+	})
+	t.Run("conflict created", func(t *testing.T) {
+		res := mergeSubmission(base, "new", "")
+		if res.problem != 2 || !strings.Contains(res.file.Problem, "was created") {
+			t.Errorf("created: %+v", res)
+		}
+	})
+	t.Run("conflict removed", func(t *testing.T) {
+		missing := composeFile{Key: fieldEnv, Name: ".env", Content: "", BaseSHA256: ""}
+		res := mergeSubmission(missing, "new", "aaa")
+		if res.problem != 2 || !strings.Contains(res.file.Problem, "was removed") {
+			t.Errorf("removed: %+v", res)
+		}
+	})
+	t.Run("missing env left empty is unchanged", func(t *testing.T) {
+		missing := composeFile{Key: fieldEnv, Name: ".env", Content: "", BaseSHA256: ""}
+		res := mergeSubmission(missing, "", "")
+		if res.problem != 0 || res.file.Changed {
+			t.Errorf("empty missing env: %+v", res)
+		}
+	})
+	t.Run("empty content invalid", func(t *testing.T) {
+		res := mergeSubmission(base, "   ", "aaa")
+		if res.problem != 1 || !strings.Contains(res.file.Problem, "must not be empty") {
+			t.Errorf("empty: %+v", res)
+		}
+		if !res.file.Changed {
+			t.Error("changed file with a validation problem still counts as changed")
+		}
+	})
+	t.Run("too large invalid", func(t *testing.T) {
+		big := strings.Repeat("x", jobs.MaxComposeBytes+1)
+		res := mergeSubmission(base, big, "aaa")
+		if res.problem != 1 || !strings.Contains(res.file.Problem, "must not be larger") {
+			t.Errorf("too large: %+v", res)
+		}
+	})
+	t.Run("non-UTF8 invalid", func(t *testing.T) {
+		res := mergeSubmission(base, "a\xffb", "aaa")
+		if res.problem != 1 || !strings.Contains(res.file.Problem, "must be UTF-8") {
+			t.Errorf("non-UTF8: %+v", res)
+		}
+	})
+	t.Run("conflict skips validation", func(t *testing.T) {
+		// A conflicted file is not also judged for its content.
+		res := mergeSubmission(base, "", "bbb")
+		if res.problem != 2 || !strings.Contains(res.file.Problem, "was changed") {
+			t.Errorf("conflict+empty: %+v", res)
+		}
+	})
+}

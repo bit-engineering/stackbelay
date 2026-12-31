@@ -57,8 +57,10 @@ type composeFile struct {
 type composeTab struct {
 	stackHeader
 	CSRF string
-	// Files are the editable files: the main compose file, then the .env.
-	Files   []composeFile
+	// Compose and Env are the editable files: the main compose file and
+	// the stack's .env.
+	Compose composeFile
+	Env     composeFile
 	Active  string // the Key of the tab shown after a re-render
 	HasRepo bool
 	// WithoutRollback says continue-without wins the stack's method
@@ -82,6 +84,10 @@ type composeTab struct {
 	// Problem is a validation error that belongs to no single file.
 	Problem string
 }
+
+// Files returns the editable files in tab order (compose, then .env) for
+// the template, which ranges over them.
+func (p composeTab) Files() []composeFile { return []composeFile{p.Compose, p.Env} }
 
 // loadComposeTab reads the stack's editable files for the editor. The
 // files come from discovery (stacks.Lookup) and the stack directory,
@@ -120,7 +126,7 @@ func (s *Server) loadComposeTab(r *http.Request, st store.Stack) (composeTab, st
 	if err != nil {
 		return page, found, err
 	}
-	page.Files = []composeFile{compose, env}
+	page.Compose, page.Env = compose, env
 	return page, found, nil
 }
 
@@ -197,6 +203,60 @@ func (s *Server) renderCompose(w http.ResponseWriter, r *http.Request, status in
 	s.render(w, r, status, "stack_compose.html", pageData{Title: page.Stack.Name + " compose files", Data: page, Wide: true})
 }
 
+// submissionResult is what mergeSubmission decides for one file.
+type submissionResult struct {
+	file    composeFile // the merged file: text, base, changed and problem
+	problem int         // 0 none, 1 invalid content, 2 conflict (outranks 1)
+}
+
+// mergeSubmission merges one file's submitted text and base checksum into
+// its current state. The submitted text and base stay in the file, so a
+// re-render keeps what was typed and a conflict stays a conflict until
+// reload. Changed is recomputed against the current content; a conflict
+// (the file was created, removed or changed after the editor opened it)
+// outranks an invalid content problem. Pure: no form, no I/O.
+func mergeSubmission(f composeFile, submitted, base string) submissionResult {
+	curContent, curBase := f.Content, f.BaseSHA256
+	f.Content, f.BaseSHA256 = submitted, base
+	f.Changed = submitted != curContent
+	if curBase == "" && submitted == "" {
+		// A missing .env left empty is unchanged: the placeholder
+		// invites typing, not creating an empty file.
+		f.Changed = false
+	}
+	res := submissionResult{file: f}
+	conflict := func(what string) {
+		res.file.Problem = what + " after you opened it. Your text is kept below; " +
+			"copy what you need and reload the page to edit the current version."
+		res.problem = 2
+	}
+	switch {
+	case base == curBase:
+		// the file is as the editor saw it
+	case base == "":
+		conflict(f.Name + " was created")
+	case curBase == "":
+		conflict(f.Name + " was removed")
+	default:
+		conflict(f.Name + " was changed")
+	}
+	if res.file.Problem != "" || !res.file.Changed {
+		return res
+	}
+	switch {
+	case strings.TrimSpace(submitted) == "":
+		res.file.Problem = f.Name + " must not be empty."
+	case len(submitted) > jobs.MaxComposeBytes:
+		res.file.Problem = fmt.Sprintf("%s must not be larger than %d KiB.", f.Name, jobs.MaxComposeBytes>>10)
+	case !utf8.ValidString(submitted) || strings.ContainsRune(submitted, 0):
+		res.file.Problem = f.Name + " must be UTF-8 text."
+	}
+	if res.file.Problem != "" {
+		res.problem = 1
+	}
+	return res
+}
+
 // applyCompose validates the edited files and queues a compose-apply job
 // (admin only). The editors' texts are kept on every error, so nothing
 // typed is lost.
@@ -222,63 +282,28 @@ func (s *Server) applyCompose(w http.ResponseWriter, r *http.Request) {
 		page.Active = active
 	}
 
-	// Each file's submission is checked against its current state; the
-	// submitted text and base checksum stay in page.Files, so a re-render
-	// keeps what was typed and a conflict stays a conflict until reload.
-	// A file without an editor (Unavailable, no fields sent) is unchanged.
-	// problem ranks the answer: a conflict (409) outranks an invalid file
-	// (422), which outranks no problem (0).
+	// Each file's submission is merged into its current state by
+	// mergeSubmission; the submitted text and base checksum stay in the
+	// file, so a re-render keeps what was typed and a conflict stays a
+	// conflict until reload. A file without an editor (Unavailable, no
+	// fields sent) is unchanged. problem ranks the answer: a conflict
+	// (409) outranks an invalid file (422), which outranks no problem (0).
 	problem := 0
 	anyChanged := false
-	for i := range page.Files {
-		f := &page.Files[i]
+	for _, f := range []*composeFile{&page.Compose, &page.Env} {
 		values, sent := r.PostForm["content_"+f.Key]
 		if f.Unavailable != "" || !sent || len(values) == 0 {
 			continue
 		}
 		// Browsers send textarea line breaks as CRLF.
 		submitted := strings.ReplaceAll(values[0], "\r\n", "\n")
-		base := r.PostFormValue("base_" + f.Key)
-		curContent, curBase := f.Content, f.BaseSHA256
-		f.Content, f.BaseSHA256 = submitted, base
-		f.Changed = submitted != curContent
-		if curBase == "" && submitted == "" {
-			// A missing .env left empty is unchanged: the placeholder
-			// invites typing, not creating an empty file.
-			f.Changed = false
+		res := mergeSubmission(*f, submitted, r.PostFormValue("base_"+f.Key))
+		*f = res.file
+		if res.problem > problem {
+			problem = res.problem
 		}
-		conflict := func(what string) {
-			f.Problem = what + " after you opened it. Your text is kept below; " +
-				"copy what you need and reload the page to edit the current version."
-			problem = 2
-		}
-		switch {
-		case base == curBase:
-			// the file is as the editor saw it
-		case base == "":
-			conflict(f.Name + " was created")
-		case curBase == "":
-			conflict(f.Name + " was removed")
-		default:
-			conflict(f.Name + " was changed")
-		}
-		if f.Problem != "" {
-			continue
-		}
-		if !f.Changed {
-			continue
-		}
-		anyChanged = true
-		switch {
-		case strings.TrimSpace(submitted) == "":
-			f.Problem = f.Name + " must not be empty."
-		case len(submitted) > jobs.MaxComposeBytes:
-			f.Problem = fmt.Sprintf("%s must not be larger than %d KiB.", f.Name, jobs.MaxComposeBytes>>10)
-		case !utf8.ValidString(submitted) || strings.ContainsRune(submitted, 0):
-			f.Problem = f.Name + " must be UTF-8 text."
-		}
-		if f.Problem != "" && problem < 1 {
-			problem = 1
+		if res.file.Changed && res.problem < 2 {
+			anyChanged = true
 		}
 	}
 	status := 0
@@ -306,14 +331,14 @@ func (s *Server) applyCompose(w http.ResponseWriter, r *http.Request) {
 	// goes as --env-file, so variable interpolation is checked against
 	// what will be applied, not against the old file on disk.
 	var vContent, vEnv []byte
-	if page.Files[0].Changed {
-		vContent = []byte(page.Files[0].Content)
+	if page.Compose.Changed {
+		vContent = []byte(page.Compose.Content)
 	}
-	if page.Files[1].Changed {
-		vEnv = []byte(page.Files[1].Content)
+	if page.Env.Changed {
+		vEnv = []byte(page.Env.Content)
 	}
 	vctx, cancel := context.WithTimeout(r.Context(), composeValidateTimeout)
-	err = s.Compose.ValidateCompose(vctx, found.Dir, page.Files[0].Name, vContent, vEnv)
+	err = s.Compose.ValidateCompose(vctx, found.Dir, page.Compose.Name, vContent, vEnv)
 	cancel()
 	if err != nil {
 		msg := err.Error()
@@ -336,8 +361,8 @@ func (s *Server) applyCompose(w http.ResponseWriter, r *http.Request) {
 	// whole stack directory, .env included).
 	job := store.Job{Type: jobs.TypeComposeApply}
 	var details []string
-	if page.Files[0].Changed {
-		f := page.Files[0]
+	if page.Compose.Changed {
+		f := page.Compose
 		sum := jobs.SHA256Hex([]byte(f.Content))
 		job.ComposeContent = []byte(f.Content)
 		job.Options.ComposeFile = f.Name
@@ -345,8 +370,8 @@ func (s *Server) applyCompose(w http.ResponseWriter, r *http.Request) {
 		job.Options.ComposeSHA256 = sum
 		details = append(details, fmt.Sprintf("%s: sha256 %s, %d bytes", f.Name, sum, len(f.Content)))
 	}
-	if page.Files[1].Changed {
-		f := page.Files[1]
+	if page.Env.Changed {
+		f := page.Env
 		sum := jobs.SHA256Hex([]byte(f.Content))
 		job.EnvContent = []byte(f.Content)
 		job.Options.EnvBaseSHA256 = f.BaseSHA256
