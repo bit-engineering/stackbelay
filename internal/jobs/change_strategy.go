@@ -13,13 +13,19 @@ import (
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 )
 
-// snapshotStrategy is the per-method engine of runChange (#100): how
-// the resolved rollback method's snapshot is taken, restored and
-// discarded. The chain walk that resolves the method stays in
-// resolveMethod; the snapshot-time fallback after a failed reflink
-// copy stays in runChange — it can switch the method mid-job, and
-// runChange then swaps the strategy, too.
+// snapshotStrategy is the per-method engine of runChange: how the
+// resolved rollback method's snapshot is taken, restored and
+// discarded, and whether it is available at job start. The chain
+// walk that resolves the method stays in resolveMethod; the
+// snapshot-time fallback after a failed reflink copy stays in
+// runChange — it can switch the method mid-job, and runChange then
+// swaps the strategy, too.
 type snapshotStrategy interface {
+	// available checks at job start whether the method can run. It
+	// logs the refusal itself (the wording is per method) and returns
+	// the reason for the no-method error; an available method returns
+	// (true, "").
+	available(ctx context.Context, log *slog.Logger, stack stacks.Stack) (bool, string)
 	// preStop snapshots the running stack before the stop and returns
 	// the parent id of the final snapshot. Methods without a pre-stop
 	// snapshot (tar, reflink, none) return "".
@@ -61,6 +67,15 @@ func (p *Pipeline) strategyFor(method rollback.Method) snapshotStrategy {
 // snapshots stay there (no ephemeral cleanup).
 type resticStrategy struct{ p *Pipeline }
 
+func (s resticStrategy) available(ctx context.Context, log *slog.Logger, stack stacks.Stack) (bool, string) {
+	if err := s.p.Restic.CheckRepo(ctx, s.p.Repo); err != nil {
+		log.Info("rollback method restic unavailable: repository not reachable; trying the next entry",
+			"stack", stack.Name, "error", err)
+		return false, "repository not reachable"
+	}
+	return true, ""
+}
+
 func (s resticStrategy) preStop(ctx context.Context, log *slog.Logger, stack stacks.Stack) (string, error) {
 	return s.p.preStopSnapshot(ctx, log, stack)
 }
@@ -89,8 +104,12 @@ func (s resticStrategy) ephemeral() bool                              { return f
 func (s resticStrategy) discard(log *slog.Logger, stack stacks.Stack) {}
 
 // tarStrategy takes one tar.zst snapshot inside the stack directory
-// after the stop (issue #76).
+// after the stop.
 type tarStrategy struct{ p *Pipeline }
+
+func (s tarStrategy) available(ctx context.Context, log *slog.Logger, stack stacks.Stack) (bool, string) {
+	return true, ""
+}
 
 func (s tarStrategy) preStop(ctx context.Context, log *slog.Logger, stack stacks.Stack) (string, error) {
 	return "", nil
@@ -117,9 +136,22 @@ func (s tarStrategy) discard(log *slog.Logger, stack stacks.Stack) {
 }
 
 // reflinkStrategy takes one reflink copy inside the stack directory
-// after the stop (issue #78). A copy failure is not fatal here:
+// after the stop. A copy failure is not fatal here:
 // runChange walks the remaining chain (snapshotFallback).
 type reflinkStrategy struct{ p *Pipeline }
+
+func (s reflinkStrategy) available(ctx context.Context, log *slog.Logger, stack stacks.Stack) (bool, string) {
+	if s.p.Reflink == nil {
+		log.Info("rollback method reflink unavailable: no engine; trying the next entry", "stack", stack.Name)
+		return false, "no engine"
+	}
+	if err := s.p.Reflink.Probe(stack.Dir); err != nil {
+		log.Info("rollback method reflink unavailable; trying the next entry",
+			"stack", stack.Name, "error", err)
+		return false, err.Error()
+	}
+	return true, ""
+}
 
 func (s reflinkStrategy) preStop(ctx context.Context, log *slog.Logger, stack stacks.Stack) (string, error) {
 	return "", nil
@@ -154,8 +186,12 @@ func discardEphemeral(log *slog.Logger, stack stacks.Stack) {
 }
 
 // noneStrategy runs without any snapshot or rollback point
-// (continue-without, issue #77).
+// (continue-without).
 type noneStrategy struct{}
+
+func (s noneStrategy) available(ctx context.Context, log *slog.Logger, stack stacks.Stack) (bool, string) {
+	return true, ""
+}
 
 func (s noneStrategy) preStop(ctx context.Context, log *slog.Logger, stack stacks.Stack) (string, error) {
 	return "", nil

@@ -112,24 +112,24 @@ func (c change) snapshotRef(id string) string {
 	return shortID(id)
 }
 
-// resolveMethod walks the rollback-method chain of a change job (issue
-// #76) and returns the first tried entry available at job start plus the
-// chain remaining after it (the snapshot-time fallback of issue #78 walks
-// that rest when the reflink copy fails). Availability is re-checked
-// here, in the worker, because only the worker can test it: restic needs
-// a reachable repository and reflink a FICLONE-capable filesystem (the
-// walk-time probe) — "not configured" and "unreachable/unsupported" are
-// the same case: the entry is unavailable and the next one wins. tar
-// always works (a retained snapshot from a previous failed change was
-// already refused by the caller's preflight). none runs without a
-// rollback point: the manager put it in the chain only behind the issue
-// #77 env gate and the guarded settings-UI edit, so reaching it runs.
+// resolveMethod walks the rollback-method chain of a change job and
+// returns the first tried entry available at job start plus the chain
+// remaining after it (the snapshot-time fallback walks that rest when
+// the reflink copy fails). Availability is re-checked here, in the
+// worker, because only the worker can test it — each method's strategy
+// (snapshotStrategy.available) knows its own check: restic needs a
+// reachable repository, reflink a FICLONE-capable filesystem (the
+// walk-time probe), tar always works (a retained snapshot from a
+// previous failed change was already refused by the caller's
+// preflight), none runs without a rollback point. "Not configured"
+// and "unreachable/unsupported" are the same case: the entry is
+// unavailable and the next one wins.
 //
 // Entries the manager marked unavailable by configuration (drops) are
 // not tried: they are info-logged with their reason, do not count as
 // positions, and are named in the error when no entry wins.
 //
-// Logging policy (issue #76): of the tried entries, the first one
+// Logging policy: of the tried entries, the first one
 // winning is the standing configuration — info, no alarm. A later tried
 // entry winning means an earlier tried entry failed at runtime — exactly
 // one warning with the reasons. No entry winning fails the job; the
@@ -144,40 +144,17 @@ func (p *Pipeline) resolveMethod(ctx context.Context, log *slog.Logger, stack st
 	tried := 0
 	for i, m := range methods {
 		tried++
-		switch m {
-		case rollback.MethodRestic:
-			if err := p.Restic.CheckRepo(ctx, p.Repo); err != nil {
-				log.Info("rollback method restic unavailable: repository not reachable; trying the next entry",
-					"stack", stack.Name, "error", err)
-				reasons = append(reasons, "restic: repository not reachable")
-				continue
-			}
-			logWonMethod(log, stack, tried, m, reasons)
-			return m, methods[i+1:], nil
-		case rollback.MethodReflink:
-			if p.Reflink == nil {
-				log.Info("rollback method reflink unavailable: no engine; trying the next entry", "stack", stack.Name)
-				reasons = append(reasons, "reflink: no engine")
-				continue
-			}
-			if err := p.Reflink.Probe(stack.Dir); err != nil {
-				log.Info("rollback method reflink unavailable; trying the next entry",
-					"stack", stack.Name, "error", err)
-				reasons = append(reasons, "reflink: "+err.Error())
-				continue
-			}
-			logWonMethod(log, stack, tried, m, reasons)
-			return m, methods[i+1:], nil
-		case rollback.MethodTar:
-			logWonMethod(log, stack, tried, m, reasons)
-			return m, methods[i+1:], nil
-		case rollback.MethodNone:
-			logWonMethod(log, stack, tried, m, reasons)
-			return m, methods[i+1:], nil
-		default:
+		if !rollback.Known(m) {
 			log.Info("unknown rollback method in chain, skipping", "method", m, "stack", stack.Name)
 			reasons = append(reasons, string(m)+": unknown method")
+			continue
 		}
+		if ok, reason := p.strategyFor(m).available(ctx, log, stack); !ok {
+			reasons = append(reasons, string(m)+": "+reason)
+			continue
+		}
+		logWonMethod(log, stack, tried, m, reasons)
+		return m, methods[i+1:], nil
 	}
 	if len(reasons) > 0 {
 		return "", nil, coded(CodeNoMethod, fmt.Errorf("%w: %s", ErrNoAvailableMethod, strings.Join(reasons, "; ")))
