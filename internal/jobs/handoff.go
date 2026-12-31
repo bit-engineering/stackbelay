@@ -90,6 +90,21 @@ func (t Type) Control() bool {
 	return t == TypeStop || t == TypeStart || t == TypeRestart || t == TypeUp || t == TypeDown
 }
 
+// Restarts reports whether a job of type t stops a running stack and
+// starts it again — the types that can leave a stack down that ran
+// before (the worker checks those for services left down, the
+// notifications name them). A restore restarts only when it starts the
+// stack (noStart false).
+func (t Type) Restarts(noStart bool) bool {
+	switch t {
+	case TypeBackup, TypeUpdate, TypeComposeApply:
+		return true
+	case TypeRestore:
+		return !noStart
+	}
+	return false
+}
+
 // State is the state of a job.
 type State string
 

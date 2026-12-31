@@ -128,16 +128,10 @@ func stateLine(ev Event) string {
 	return ""
 }
 
-// restarts reports whether the job type stops a running stack and starts
-// it again (the worker checks those for services left down).
+// restarts reports whether the job stops a running stack and starts it
+// again (the rule lives in jobs.Type.Restarts).
 func restarts(j store.Job) bool {
-	switch j.Type {
-	case jobs.TypeBackup, jobs.TypeUpdate, jobs.TypeComposeApply:
-		return true
-	case jobs.TypeRestore:
-		return !j.Options.NoStart
-	}
-	return false
+	return j.Type.Restarts(j.Options.NoStart)
 }
 
 // timeRange is "03:00–03:14" in loc; with the date if the job did not

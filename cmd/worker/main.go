@@ -363,17 +363,11 @@ func downtimeTimes(p *jobs.Pipeline) (stopped, started *time.Time) {
 	return stopped, started
 }
 
-// restartsStack reports whether a job stops a running stack and starts it
-// again: backup, update, compose apply and a restore that starts the
-// stack. Only these can leave a stack down that ran before.
+// restartsStack reports whether a job stops a running stack and starts
+// it again (the rule lives in jobs.Type.Restarts). Only these can leave
+// a stack down that ran before.
 func restartsStack(spec jobs.Spec) bool {
-	switch spec.Type {
-	case jobs.TypeBackup, jobs.TypeUpdate, jobs.TypeComposeApply:
-		return true
-	case jobs.TypeRestore:
-		return !spec.NoStart
-	}
-	return false
+	return spec.Type.Restarts(spec.NoStart)
 }
 
 // serviceLister is the part of docker.Client the before/after check needs.
