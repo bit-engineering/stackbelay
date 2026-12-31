@@ -123,6 +123,23 @@ func SecretValues(env []string) []string {
 	return out
 }
 
+// Redact replaces each of secrets in s with "[REDACTED]". Values
+// shorter than 4 bytes are ignored — too short to be a real secret
+// and too likely to match innocent text. The marker and the minimum
+// length live here only, so every output path (restic stderr, the
+// job handoff writer) redacts the same way; a one-sided edit would
+// leak secrets in one path. SecretValues stays the selector for
+// repository environments.
+func Redact(s string, secrets []string) string {
+	for _, val := range secrets {
+		if len(val) < 4 {
+			continue
+		}
+		s = strings.ReplaceAll(s, val, "[REDACTED]")
+	}
+	return s
+}
+
 // IsSecretEnvVar reports whether the value of the backend variable key is
 // a secret: redacted from logs and never shown in the UI.
 func IsSecretEnvVar(key string) bool {

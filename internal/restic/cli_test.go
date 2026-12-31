@@ -84,6 +84,13 @@ func TestRedact(t *testing.T) {
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
+	// The exported loop: the marker and the 4-byte minimum are
+	// single-sourced in Redact, every output path delegates.
+	got = Redact("pw s3cret-pw key AKIDEXAMPLE short abc", []string{"s3cret-pw", "abc", "AKIDEXAMPLE"})
+	want = "pw [REDACTED] key [REDACTED] short abc"
+	if got != want {
+		t.Errorf("Redact = %q, want %q", got, want)
+	}
 }
 
 func TestSnapshotIDPattern(t *testing.T) {

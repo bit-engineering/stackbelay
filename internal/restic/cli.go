@@ -574,12 +574,9 @@ func parseNodeLine(line []byte) (Node, bool) {
 	return n.Node, true
 }
 
-// redact replaces secret values from repo.Env in s.
+// redact replaces the secret values of repo.Env in s.
 func redact(s string, repo Repo) string {
-	for _, val := range SecretValues(repo.Env) {
-		s = strings.ReplaceAll(s, val, "[REDACTED]")
-	}
-	return s
+	return Redact(s, SecretValues(repo.Env))
 }
 
 // report passes a status to Progress, if set.

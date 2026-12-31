@@ -477,25 +477,17 @@ type RedactingWriter struct {
 	secrets []string
 }
 
-// NewRedactingWriter returns a writer that replaces each of secrets (values
-// shorter than 4 characters are ignored) with "[REDACTED]".
+// NewRedactingWriter returns a writer that replaces each of secrets
+// with "[REDACTED]" (the marker and the 4-byte minimum live in
+// restic.Redact, so every output path redacts the same way).
 func NewRedactingWriter(w io.Writer, secrets []string) *RedactingWriter {
-	var keep []string
-	for _, s := range secrets {
-		if len(s) >= 4 {
-			keep = append(keep, s)
-		}
-	}
-	return &RedactingWriter{w: w, secrets: keep}
+	return &RedactingWriter{w: w, secrets: secrets}
 }
 
 // Write implements io.Writer. It reports len(p) on success even if the
 // redacted output has a different length.
 func (r *RedactingWriter) Write(p []byte) (int, error) {
-	s := string(p)
-	for _, secret := range r.secrets {
-		s = strings.ReplaceAll(s, secret, "[REDACTED]")
-	}
+	s := restic.Redact(string(p), r.secrets)
 	if _, err := io.WriteString(r.w, s); err != nil {
 		return 0, err
 	}
