@@ -22,6 +22,7 @@
 {{- end}}
 {{- if .Selected}}
 {{template "log-panel" .Panel}}
+<script src="{{asset "logview.js"}}" defer></script>
 <script src="{{asset "stacklog.js"}}" defer></script>
 {{- end}}
 {{- else}}

@@ -51,7 +51,7 @@ func TestGlobalLogs(t *testing.T) {
 	}
 	r = get(alice, "/logs?stack=web")
 	for _, want := range []string{`name="stack" value="web" checked>`, `data-events="/logs/events?stack=web"`,
-		`value="web/web-app-1" checked`, `value="web/web-db-1" checked`, "/static/stacklog.js", "the last 100 lines"} {
+		`value="web/web-app-1" checked`, `value="web/web-db-1" checked`, "/static/logview.js", "/static/stacklog.js", "the last 100 lines"} {
 		if !strings.Contains(r.body, want) {
 			t.Errorf("alice's view lacks %s:\n%s", want, r.body)
 		}

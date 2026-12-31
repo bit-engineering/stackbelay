@@ -119,7 +119,7 @@ func TestBackupJob(t *testing.T) {
 	r = e.do(alice, http.MethodGet, "/jobs/"+id, nil, nil)
 	expect(t, r, http.StatusOK, "")
 	if !strings.Contains(r.body, `data-events="/jobs/`+id+`/events"`) || strings.Contains(r.body, "data-final") ||
-		!strings.Contains(r.body, "/static/joblog.js") || !strings.Contains(r.body, "/cancel") {
+		!strings.Contains(r.body, "/static/logview.js") || !strings.Contains(r.body, "/static/joblog.js") || !strings.Contains(r.body, "/cancel") {
 		t.Fatalf("job page:\n%s", r.body)
 	}
 	if r := e.do(bob, http.MethodGet, "/jobs/"+id, nil, nil); r.status != http.StatusOK || strings.Contains(r.body, "/cancel") {

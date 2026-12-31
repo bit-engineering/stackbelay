@@ -4,11 +4,11 @@
 // Follows the stream in data-events (Server-Sent Events). "line" events
 // carry one server-rendered, escaped line with data-c = container name
 // (global view: "<stack>/<container>") and the line's time as event id and
-// data-t; lines are inserted in time order. The container checkboxes and
-// the text filter show or hide lines in the browser only. When the stream ends ("end",
-// "failed", or the connection was lost) the script reconnects with
-// ?since=<last id> and backoff, so lines are not repeated. Plain script,
-// no build step.
+// data-t; lines are inserted in time order. The container checkboxes, the
+// text filter, line wrapping and the ANSI colors come from the shared
+// logview.js. When the stream ends ("end", "failed", or the connection was
+// lost) the script reconnects with ?since=<last id> and backoff, so lines
+// are not repeated. Plain script, no build step.
 (function () {
 	"use strict";
 
@@ -21,8 +21,6 @@
 	var live = document.getElementById("stack-log-live");
 	var boxes = document.getElementById("log-containers");
 	var maxLines = 5000;
-	var hidden = {}; // container name -> true while its checkbox is off
-	var filterText = ""; // lower-cased text filter; "" shows every line
 	var since = "";
 	var delay = 1000;
 	var source = null;
@@ -30,82 +28,6 @@
 	function status(text) {
 		live.textContent = text;
 	}
-
-	function applyFilter(line) {
-		line.hidden = hidden[line.getAttribute("data-c")] === true ||
-			(filterText !== "" && line.textContent.toLowerCase().indexOf(filterText) === -1);
-	}
-
-	function setShown(name, shown) {
-		if (shown) {
-			delete hidden[name];
-		} else {
-			hidden[name] = true;
-		}
-		var lines = log.children;
-		for (var i = 0; i < lines.length; i++) {
-			if (lines[i].getAttribute("data-c") === name) {
-				applyFilter(lines[i]);
-			}
-		}
-	}
-
-	function checkboxes() {
-		return boxes.querySelectorAll("input[type=checkbox]");
-	}
-
-	// Container colors: each container gets one of the classes cc0..cc7
-	// (style.css), in the order of its checkbox; the checkbox shows a
-	// swatch of the same color as a legend.
-	var colorCount = 8;
-	var colors = {}; // container name -> class
-	function addColor(input) {
-		var cls = "cc" + (Object.keys(colors).length % colorCount);
-		colors[input.value] = cls;
-		var swatch = document.createElement("span");
-		swatch.className = "swatch " + cls;
-		swatch.setAttribute("aria-hidden", "true");
-		input.parentNode.insertBefore(swatch, input.nextSibling);
-	}
-	(function () {
-		var all = checkboxes();
-		for (var i = 0; i < all.length; i++) {
-			addColor(all[i]);
-		}
-	})();
-	function colorLine(line) {
-		var cls = colors[line.getAttribute("data-c")];
-		if (cls) {
-			line.classList.add("colored", cls);
-		}
-	}
-
-	// Containers whose checkbox starts unchecked (the page was opened for
-	// one container) are hidden from the start.
-	(function () {
-		var all = checkboxes();
-		for (var i = 0; i < all.length; i++) {
-			if (!all[i].checked) {
-				hidden[all[i].value] = true;
-			}
-		}
-	})();
-
-	boxes.addEventListener("change", function (e) {
-		if (e.target.type === "checkbox") {
-			setShown(e.target.value, e.target.checked);
-		}
-	});
-
-	function setAll(shown) {
-		var all = checkboxes();
-		for (var i = 0; i < all.length; i++) {
-			all[i].checked = shown;
-			setShown(all[i].value, shown);
-		}
-	}
-	document.getElementById("log-show-all").addEventListener("click", function () { setAll(true); });
-	document.getElementById("log-hide-all").addEventListener("click", function () { setAll(false); });
 
 	// keepBottom runs a layout change and keeps the log scrolled to the end
 	// if it was there before.
@@ -117,63 +39,25 @@
 		}
 	}
 
-	// Line wrapping. The choice is remembered in this browser only; storage
-	// may be unavailable (private mode), which is fine.
-	var wrapKey = "stackbelay.logs.wrap";
-	var wrap = document.getElementById("log-wrap");
-	function setWrap(on) {
-		wrap.checked = on;
-		keepBottom(function () { log.classList.toggle("nowrap", !on); });
-		try {
-			window.localStorage.setItem(wrapKey, on ? "1" : "0");
-		} catch (e) { /* not remembered */ }
-	}
-	try {
-		if (window.localStorage.getItem(wrapKey) === "0") {
-			setWrap(false);
+	var view = window.LogView.setup({
+		log: "stack-log",
+		boxes: "log-containers",
+		filter: "log-filter",
+		wrap: "log-wrap",
+		colors: "log-colors",
+		showAll: "log-show-all",
+		hideAll: "log-hide-all",
+		hideUnchecked: true, // containers whose checkbox starts unchecked (the page opened for one container)
+		wrapToggle: function (on) {
+			keepBottom(function () { log.classList.toggle("nowrap", !on); });
 		}
-	} catch (e) { /* default: wrap */ }
-	wrap.addEventListener("change", function () { setWrap(wrap.checked); });
-
-	// ANSI colors of the applications (issue #29), like line wrapping:
-	// remembered in this browser only.
-	var colorsKey = "stackbelay.logs.colors";
-	var colorsBox = document.getElementById("log-colors");
-	function setColors(on) {
-		colorsBox.checked = on;
-		log.classList.toggle("nocolor", !on);
-		try {
-			window.localStorage.setItem(colorsKey, on ? "1" : "0");
-		} catch (e) { /* not remembered */ }
-	}
-	try {
-		if (window.localStorage.getItem(colorsKey) === "0") {
-			setColors(false);
-		}
-	} catch (e) { /* default: colors */ }
-	colorsBox.addEventListener("change", function () { setColors(colorsBox.checked); });
-
-	// Text filter: hides every line whose text does not contain the
-	// filter (case-insensitive), combined with the container checkboxes.
-	// New lines are filtered as they arrive (applyFilter). Debounced so
-	// typing does not re-scan all lines on every keystroke.
-	var filterInput = document.getElementById("log-filter");
-	var filterTimer = null;
-	filterInput.addEventListener("input", function () {
-		window.clearTimeout(filterTimer);
-		filterTimer = window.setTimeout(function () {
-			filterText = filterInput.value.trim().toLowerCase();
-			var lines = log.children;
-			for (var i = 0; i < lines.length; i++) {
-				applyFilter(lines[i]);
-			}
-		}, 150);
 	});
 
 	// Full screen inside the browser window (not the browser's own full
 	// screen mode): the frame covers the page and shows only the log and a
 	// bar with the container filter and the exit button. The filter element
 	// itself is moved into the bar and back, so its state and handlers stay.
+	var filterInput = document.getElementById("log-filter");
 	var frame = document.getElementById("stack-log-frame");
 	var bar = document.getElementById("log-bar");
 	var enter = document.getElementById("log-fullscreen");
@@ -205,7 +89,7 @@
 
 	// addCheckbox adds a container that appeared after the page was loaded.
 	function addCheckbox(name) {
-		var all = checkboxes();
+		var all = boxes.querySelectorAll("input[type=checkbox]");
 		for (var i = 0; i < all.length; i++) {
 			if (all[i].value === name) {
 				return;
@@ -224,7 +108,7 @@
 		label.appendChild(input);
 		label.appendChild(document.createTextNode(" " + name));
 		boxes.insertBefore(label, boxes.querySelector(".actions"));
-		addColor(input);
+		view.addColor(input);
 	}
 
 	// insertLine adds a server-rendered (escaped) line in time order.
@@ -275,8 +159,8 @@
 			if (name) {
 				addCheckbox(name);
 			}
-			colorLine(line);
-			applyFilter(line);
+			view.colorLine(line);
+			view.applyFilter(line);
 			// Resume after the newest line, not the last one received: the
 			// history arrives container by container.
 			if (e.lastEventId && e.lastEventId > since) {

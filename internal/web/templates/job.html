@@ -39,6 +39,7 @@
   <div class="log" id="job-container-log" role="log">{{range .ContainerLogs}}{{template "container-log-line" .}}{{end}}</div>
   {{- end}}
 </div>
+<script src="{{asset "logview.js"}}" defer></script>
 <script src="{{asset "joblog.js"}}" defer></script>
 {{- end}}
 {{end}}
