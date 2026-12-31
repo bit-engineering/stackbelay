@@ -43,6 +43,7 @@ import (
 	"github.com/bit-engineering/stackbelay/internal/docker"
 	"github.com/bit-engineering/stackbelay/internal/jobs"
 	"github.com/bit-engineering/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/rollback"
 	"github.com/bit-engineering/stackbelay/internal/snapshot"
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 )
@@ -508,15 +509,9 @@ func needsRepository(spec jobs.Spec) bool {
 	if spec.Type != jobs.TypeUpdate && spec.Type != jobs.TypeComposeApply {
 		return true
 	}
-	if len(spec.Methods) == 0 {
-		return !spec.NoBackup
-	}
-	for _, m := range spec.Methods {
-		if m != snapshot.MethodRestic {
-			return false
-		}
-	}
-	return true
+	// The chain derives from the no-backup flag for specs written before
+	// the method list existed; the policy lives in internal/rollback.
+	return rollback.ChainNeedsRepo(rollback.Derive(rollback.FromStrings(spec.Methods), !spec.NoBackup))
 }
 
 // recordChange stores the result of an update or compose apply in status.

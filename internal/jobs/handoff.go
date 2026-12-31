@@ -15,7 +15,7 @@ import (
 
 	"github.com/bit-engineering/stackbelay/internal/docker"
 	"github.com/bit-engineering/stackbelay/internal/restic"
-	"github.com/bit-engineering/stackbelay/internal/snapshot"
+	"github.com/bit-engineering/stackbelay/internal/rollback"
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 )
 
@@ -116,17 +116,6 @@ var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // ValidJobID reports whether id is a well-formed job id.
 func ValidJobID(id string) bool { return jobIDPattern.MatchString(id) }
 
-// MethodDrop is a rollback-method list entry the manager marked as
-// unavailable by configuration (issue #76/#77), with the reason: restic
-// without a repository, continue-without without
-// STACKBELAY_ALLOW_NO_BACKUP, unknown methods. It travels in the job
-// spec (Spec.MethodDrops) so the worker can skip the entry with the
-// reason in the job log.
-type MethodDrop struct {
-	Method string `json:"method"`
-	Reason string `json:"reason"`
-}
-
 // Spec describes one job. It contains no credentials: those reach the
 // worker as environment variables of its container.
 type Spec struct {
@@ -160,7 +149,7 @@ type Spec struct {
 	NoBackup bool `json:"no_backup,omitempty"`
 	// Methods is the ordered rollback-method chain (issue #76): the
 	// manager's configuration-level selection from the stack's list
-	// (snapshot.MethodRestic, MethodTar, MethodNone), in canonical order.
+	// (rollback.MethodRestic, MethodTar, MethodNone), in canonical order.
 	// The worker walks it at job start and re-checks availability itself
 	// (repository reachability for restic). Empty means a single restic
 	// entry, or none when NoBackup is set (specs written before issue #76).
@@ -170,7 +159,7 @@ type Spec struct {
 	// skips them in the walk — info-logged with their reason, not tried
 	// and not counted as positions — and names them in the error when no
 	// entry wins.
-	MethodDrops []MethodDrop `json:"method_drops,omitempty"`
+	MethodDrops []rollback.Drop `json:"method_drops,omitempty"`
 	// ObsoleteOnlyIfNew is ignored: every update skips when there is no
 	// new image (issue #41). It is still accepted so that job directories
 	// written by older versions can be read (strict decoding) when the
@@ -220,7 +209,7 @@ func (s Spec) Validate() error {
 		return fmt.Errorf("invalid download limit %d KiB/s", s.LimitDownloadKiB)
 	}
 	for _, m := range s.Methods {
-		if m != snapshot.MethodRestic && m != snapshot.MethodReflink && m != snapshot.MethodTar && m != snapshot.MethodNone {
+		if !rollback.Known(rollback.Method(m)) {
 			return fmt.Errorf("invalid rollback method %q", truncate(m))
 		}
 	}
@@ -235,8 +224,8 @@ func (s Spec) Validate() error {
 		if d.Method == "" || d.Reason == "" {
 			return errors.New("rollback method drop without method or reason")
 		}
-		if inChain[d.Method] {
-			return fmt.Errorf("rollback method %q both in the chain and dropped", truncate(d.Method))
+		if inChain[string(d.Method)] {
+			return fmt.Errorf("rollback method %q both in the chain and dropped", truncate(string(d.Method)))
 		}
 	}
 	if len(s.MethodDrops) > 0 && s.Type != TypeUpdate && s.Type != TypeComposeApply {

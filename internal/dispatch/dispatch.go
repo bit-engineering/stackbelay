@@ -16,6 +16,7 @@ import (
 	"github.com/bit-engineering/stackbelay/internal/docker"
 	"github.com/bit-engineering/stackbelay/internal/jobs"
 	"github.com/bit-engineering/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/rollback"
 	"github.com/bit-engineering/stackbelay/internal/snapshot"
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 	"github.com/bit-engineering/stackbelay/internal/store"
@@ -80,8 +81,8 @@ type Dispatcher struct {
 // by configuration (what the worker walks) and the entries unavailable by
 // configuration (what the worker skips, info-logged with their reason).
 type methodPlan struct {
-	chain []string
-	drops []jobs.MethodDrop
+	chain []rollback.Method
+	drops []rollback.Drop
 }
 
 // reflinkOK reports whether the stack's filesystem supports reflink
@@ -111,15 +112,12 @@ func (d *Dispatcher) selectMethods(ctx context.Context, j store.Job, hasRepo boo
 	if err != nil {
 		return methodPlan{}, fmt.Errorf("loading stack: %w", err)
 	}
-	sel := st.SelectMethods(hasRepo, d.AllowNoBackup, d.reflinkOK(j.StackName))
-	plan := methodPlan{chain: sel.Chain}
-	for _, drop := range sel.Dropped {
-		plan.drops = append(plan.drops, jobs.MethodDrop{Method: drop.Method, Reason: drop.Reason})
-	}
+	sel := rollback.Select(rollback.FromStrings(st.Methods()), hasRepo, d.AllowNoBackup, d.reflinkOK(j.StackName))
+	plan := methodPlan{chain: sel.Chain, drops: sel.Dropped}
 	if len(plan.chain) == 0 {
 		reasons := make([]string, 0, len(plan.drops))
 		for _, drop := range plan.drops {
-			reasons = append(reasons, drop.Method+": "+drop.Reason)
+			reasons = append(reasons, string(drop.Method)+": "+drop.Reason)
 		}
 		err := store.ErrNoRollbackMethod
 		if len(reasons) > 0 {
@@ -499,8 +497,8 @@ func (d *Dispatcher) start(ctx context.Context, j store.Job) {
 			return
 		}
 	}
-	var methods []string
-	var methodDrops []jobs.MethodDrop
+	var methods []rollback.Method
+	var methodDrops []rollback.Drop
 	if changes {
 		plan, err := d.selectMethods(ctx, j, hasRepo)
 		if err != nil {
@@ -516,7 +514,7 @@ func (d *Dispatcher) start(ctx context.Context, j store.Job) {
 	}
 	spec := jobs.Spec{
 		ID: j.ID, Type: j.Type, Stack: j.StackName,
-		Trigger: j.Trigger, Requester: j.Requester, Methods: methods, MethodDrops: methodDrops,
+		Trigger: j.Trigger, Requester: j.Requester, Methods: rollback.ToStrings(methods), MethodDrops: methodDrops,
 	}
 	specOptions(&spec, j.Options)
 	if j.Type == jobs.TypeComposeApply {
@@ -556,8 +554,8 @@ func (d *Dispatcher) start(ctx context.Context, j store.Job) {
 	// when their chain can take a snapshot (restic, reflink or tar) — a
 	// rollback would else overwrite the job files; continue-without never
 	// rolls back.
-	snapshotMethod := slices.Contains(methods, snapshot.MethodRestic) ||
-		slices.Contains(methods, snapshot.MethodReflink) || slices.Contains(methods, snapshot.MethodTar)
+	snapshotMethod := slices.Contains(methods, rollback.MethodRestic) ||
+		slices.Contains(methods, rollback.MethodReflink) || slices.Contains(methods, rollback.MethodTar)
 	if (j.Type == jobs.TypeRestore && !j.Options.Import) || (changes && snapshotMethod) {
 		spec.CarryOverJobs = d.Template.JobsDirInStack(j.StackName)
 	}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/bit-engineering/stackbelay/internal/auth"
 	"github.com/bit-engineering/stackbelay/internal/jobs"
+	"github.com/bit-engineering/stackbelay/internal/rollback"
 	"github.com/bit-engineering/stackbelay/internal/snapshot"
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 	"github.com/bit-engineering/stackbelay/internal/store"
@@ -385,7 +386,7 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, st store
 		Schedules:   scheds,
 		TimeZone:    s.zoneName() + s.now().In(s.loc()).Format(" (MST, -07:00)"),
 	}
-	page.ScheduleWithoutRollback = st.SelectMethods(repo.Exists, s.AllowNoBackup, s.reflinkOK(st)).WonWithoutSnapshot
+	page.ScheduleWithoutRollback = rollback.Select(rollback.FromStrings(st.Methods()), repo.Exists, s.AllowNoBackup, s.reflinkOK(st)).WonWithoutSnapshot
 	page.RollbackMethods = rollbackMethodRows(st, repo.Exists, s.AllowNoBackup, s.reflinkOK(st))
 	page.NewSchedule = v.NewSchedule
 	page.AllSchedulesEnabled, page.AllSchedulesDisabled = true, true
@@ -421,7 +422,7 @@ func (s *Server) reflinkOK(st store.Stack) bool {
 // rollbackMethodRow is one row of the rollback-method list editor
 // (issue #76).
 type rollbackMethodRow struct {
-	Method    string // snapshot.MethodRestic, MethodTar, MethodNone
+	Method    string // rollback.MethodRestic, MethodTar, MethodNone
 	Name      string // display name
 	Hint      string // one-line explanation
 	Checked   bool
@@ -433,39 +434,40 @@ type rollbackMethodRow struct {
 
 // rollbackMethodRows builds the rows of the rollback-method list editor
 // (issue #76/#77): every known method in canonical order with its checked
-// state and availability — the same evaluation (store.Stack.SelectMethods)
-// the dispatcher and the gates use. continue-without is hidden while
+// state and availability — the same evaluation (rollback.Select) the
+// dispatcher and the gates use. continue-without is hidden while
 // STACKBELAY_ALLOW_NO_BACKUP is unset and it is not checked; shown grayed
 // with the reason when it is checked.
 func rollbackMethodRows(st store.Stack, hasRepo, allowNoBackup, reflinkOK bool) []rollbackMethodRow {
-	sel := st.SelectMethods(hasRepo, allowNoBackup, reflinkOK)
-	checked := make(map[string]bool)
-	for _, m := range st.Methods() {
+	methods := rollback.FromStrings(st.Methods())
+	sel := rollback.Select(methods, hasRepo, allowNoBackup, reflinkOK)
+	checked := make(map[rollback.Method]bool)
+	for _, m := range methods {
 		checked[m] = true
 	}
-	dropReason := make(map[string]string)
+	dropReason := make(map[rollback.Method]string)
 	for _, d := range sel.Dropped {
 		dropReason[d.Method] = d.Reason
 	}
-	names := map[string]string{
-		snapshot.MethodRestic:  "Repository snapshot (restic)",
-		snapshot.MethodReflink: "Reflink copy (copy-on-write)",
-		snapshot.MethodTar:     "tar snapshot (tar.zst)",
-		snapshot.MethodNone:    "Continue without a rollback point",
+	names := map[rollback.Method]string{
+		rollback.MethodRestic:  "Repository snapshot (restic)",
+		rollback.MethodReflink: "Reflink copy (copy-on-write)",
+		rollback.MethodTar:     "tar snapshot (tar.zst)",
+		rollback.MethodNone:    "Continue without a rollback point",
 	}
-	hints := map[string]string{
-		snapshot.MethodRestic:  "A snapshot in the stack's repository. Grayed while no repository is assigned — it activates automatically once one is.",
-		snapshot.MethodReflink: "A copy-on-write copy inside the stack directory (FICLONE): seconds instead of minutes and almost no extra disk space. Needs btrfs, XFS or OCFS2 — grayed on other filesystems. A nested mount (filesystem boundary) fails the entry and the next one wins.",
-		snapshot.MethodTar:     "A tar.zst snapshot inside the stack directory, deleted after a successful change or a completed rollback; retained as the manual recovery point after a failure.",
-		snapshot.MethodNone:    "DANGEROUS: a failed change is not rolled back and leaves the stack as it is. Only check it if you have backups outside StackBelay.",
+	hints := map[rollback.Method]string{
+		rollback.MethodRestic:  "A snapshot in the stack's repository. Grayed while no repository is assigned — it activates automatically once one is.",
+		rollback.MethodReflink: "A copy-on-write copy inside the stack directory (FICLONE): seconds instead of minutes and almost no extra disk space. Needs btrfs, XFS or OCFS2 — grayed on other filesystems. A nested mount (filesystem boundary) fails the entry and the next one wins.",
+		rollback.MethodTar:     "A tar.zst snapshot inside the stack directory, deleted after a successful change or a completed rollback; retained as the manual recovery point after a failure.",
+		rollback.MethodNone:    "DANGEROUS: a failed change is not rolled back and leaves the stack as it is. Only check it if you have backups outside StackBelay.",
 	}
 	var rows []rollbackMethodRow
-	for _, m := range store.AllRollbackMethods() {
-		row := rollbackMethodRow{Method: m, Name: names[m], Hint: hints[m], Checked: checked[m], Available: true}
+	for _, m := range rollback.All() {
+		row := rollbackMethodRow{Method: string(m), Name: names[m], Hint: hints[m], Checked: checked[m], Available: true}
 		if reason, ok := dropReason[m]; ok {
 			row.Available, row.Reason = false, reason
 		}
-		if m == snapshot.MethodNone {
+		if m == rollback.MethodNone {
 			row.Danger = true
 			row.Hidden = !allowNoBackup && !row.Checked
 		}
@@ -488,7 +490,7 @@ func (s *Server) setRollbackMethods(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	methods := r.Form["method"]
-	if !s.AllowNoBackup && slices.Contains(methods, snapshot.MethodNone) {
+	if !s.AllowNoBackup && slices.Contains(methods, string(rollback.MethodNone)) {
 		s.renderSettings(w, r, st, settingsView{Status: http.StatusBadRequest,
 			Error: "Continue without a rollback point requires STACKBELAY_ALLOW_NO_BACKUP."})
 		return
@@ -498,7 +500,7 @@ func (s *Server) setRollbackMethods(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, store.AuditEntry{UserID: authFrom(r.Context()).User.ID, Action: "stack.rollback-methods", StackID: st.ID,
-		Detail: fmt.Sprintf("rollback methods: %s", store.FormatRollbackMethods(store.CanonicalRollbackMethods(methods)))})
+		Detail: fmt.Sprintf("rollback methods: %s", rollback.Format(rollback.Canonical(rollback.FromStrings(methods))))})
 	http.Redirect(w, r, settingsURL(st), http.StatusSeeOther) //nolint:gosec // G710: same-site path, see settingsURL
 }
 

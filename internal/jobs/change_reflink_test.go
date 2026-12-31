@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bit-engineering/stackbelay/internal/docker"
+	"github.com/bit-engineering/stackbelay/internal/rollback"
 	"github.com/bit-engineering/stackbelay/internal/snapshot"
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 )
@@ -29,7 +30,7 @@ func TestChangeChainReflinkProbeFailsFallsToTar(t *testing.T) {
 	e := newEnv(t)
 	e.p.Logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	e.reflink.probeErr = errors.New("reflink copy not supported on this filesystem")
-	c := change{name: "update", methods: []string{snapshot.MethodReflink, snapshot.MethodTar}, apply: okApply}
+	c := change{name: "update", methods: []rollback.Method{rollback.MethodReflink, rollback.MethodTar}, apply: okApply}
 	res, err := e.p.runChange(context.Background(), e.stack, c)
 	if err != nil {
 		t.Fatalf("err = %v", err)
@@ -54,7 +55,7 @@ func TestChangeChainReflinkProbeFailsFallsToTar(t *testing.T) {
 // the rollback point, no repository is touched.
 func TestChangeChainReflinkWins(t *testing.T) {
 	e := newEnv(t)
-	c := change{name: "update", methods: []string{snapshot.MethodReflink}, apply: okApply}
+	c := change{name: "update", methods: []rollback.Method{rollback.MethodReflink}, apply: okApply}
 	res, err := e.p.runChange(context.Background(), e.stack, c)
 	if err != nil {
 		t.Fatalf("err = %v", err)
@@ -77,7 +78,7 @@ func TestChangeReflinkSnapshotFallbackToTar(t *testing.T) {
 	e := newEnv(t)
 	e.p.Logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	e.reflink.copyErr = errors.New("filesystem boundary at data/nested (nested mount)")
-	c := change{name: "update", methods: []string{snapshot.MethodReflink, snapshot.MethodTar}, apply: okApply}
+	c := change{name: "update", methods: []rollback.Method{rollback.MethodReflink, rollback.MethodTar}, apply: okApply}
 	res, err := e.p.runChange(context.Background(), e.stack, c)
 	if err != nil {
 		t.Fatalf("err = %v", err)
@@ -104,7 +105,7 @@ func TestChangeReflinkSnapshotFallbackToNone(t *testing.T) {
 	e := newEnv(t)
 	e.p.Logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	e.reflink.copyErr = errors.New("filesystem boundary at data/nested (nested mount)")
-	c := change{name: "update", methods: []string{snapshot.MethodReflink, snapshot.MethodNone}, apply: okApply}
+	c := change{name: "update", methods: []rollback.Method{rollback.MethodReflink, rollback.MethodNone}, apply: okApply}
 	res, err := e.p.runChange(context.Background(), e.stack, c)
 	if err != nil {
 		t.Fatalf("err = %v", err)
@@ -123,7 +124,7 @@ func TestChangeReflinkSnapshotFallbackToNone(t *testing.T) {
 func TestChangeReflinkSnapshotFallbackExhausted(t *testing.T) {
 	e := newEnv(t)
 	e.reflink.copyErr = errors.New("filesystem boundary at data/nested (nested mount)")
-	c := change{name: "update", methods: []string{snapshot.MethodReflink}, apply: okApply}
+	c := change{name: "update", methods: []rollback.Method{rollback.MethodReflink}, apply: okApply}
 	_, err := e.p.runChange(context.Background(), e.stack, c)
 	if err == nil || !strings.Contains(err.Error(), "no fallback entry available") {
 		t.Fatalf("err = %v", err)
@@ -143,7 +144,7 @@ func TestChangeReflinkSnapshotFallbackDowntimeTimeout(t *testing.T) {
 	e := newEnv(t)
 	e.p.DowntimeTimeout = 50 * time.Millisecond
 	e.reflink.copyKill = errors.New("signal: killed")
-	c := change{name: "update", methods: []string{snapshot.MethodReflink, snapshot.MethodTar, snapshot.MethodNone}, apply: okApply}
+	c := change{name: "update", methods: []rollback.Method{rollback.MethodReflink, rollback.MethodTar, rollback.MethodNone}, apply: okApply}
 	_, err := e.p.runChange(context.Background(), e.stack, c)
 	if err == nil || !strings.Contains(err.Error(), "downtime timeout") {
 		t.Fatalf("err = %v, want the downtime timeout", err)
@@ -168,7 +169,7 @@ func TestChangeReflinkRollback(t *testing.T) {
 	// before) — the state delta rolls the change back.
 	e.docker.afterUp = append([]docker.ServiceState(nil), e.docker.services...)
 	e.docker.afterUp[0].Health = "unhealthy"
-	c := change{name: "compose-apply", methods: []string{snapshot.MethodReflink},
+	c := change{name: "compose-apply", methods: []rollback.Method{rollback.MethodReflink},
 		apply: func(ctx context.Context, before []docker.ServiceState, running []string) ([]string, []string, bool, error) {
 			writeStackFile(t, e.stack.Dir, "data.txt", "changed")
 			return []string{"app"}, []string{"app"}, true, nil
@@ -201,7 +202,7 @@ func TestChangePreflightRetainedReflink(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(snapshot.Dir(e.stack.Dir), snapshot.ReflinkDirName), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	c := change{name: "update", methods: []string{snapshot.MethodReflink}, apply: okApply}
+	c := change{name: "update", methods: []rollback.Method{rollback.MethodReflink}, apply: okApply}
 	_, err := e.p.runChange(context.Background(), e.stack, c)
 	if err == nil || !strings.Contains(err.Error(), "retained snapshot") {
 		t.Fatalf("err = %v", err)

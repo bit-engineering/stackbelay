@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/bit-engineering/stackbelay/internal/docker"
+	"github.com/bit-engineering/stackbelay/internal/rollback"
 	"github.com/bit-engineering/stackbelay/internal/snapshot"
 )
 
@@ -28,7 +29,7 @@ func TestChangeChainResticUnreachableFallsToTar(t *testing.T) {
 	e := newEnv(t)
 	e.p.Logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	e.restic.failOn["CheckRepo"] = errBoom
-	c := change{name: "update", methods: []string{snapshot.MethodRestic, snapshot.MethodTar}, apply: okApply}
+	c := change{name: "update", methods: []rollback.Method{rollback.MethodRestic, rollback.MethodTar}, apply: okApply}
 	res, err := e.p.runChange(context.Background(), e.stack, c)
 	if err != nil {
 		t.Fatalf("err = %v", err)
@@ -60,7 +61,7 @@ func TestChangeChainResticUnreachableFallsToTar(t *testing.T) {
 func TestChangeChainResticUnreachableContinuesNone(t *testing.T) {
 	e := newEnv(t)
 	e.restic.failOn["CheckRepo"] = errBoom
-	c := change{name: "update", methods: []string{snapshot.MethodRestic, snapshot.MethodNone}, apply: okApply}
+	c := change{name: "update", methods: []rollback.Method{rollback.MethodRestic, rollback.MethodNone}, apply: okApply}
 	res, err := e.p.runChange(context.Background(), e.stack, c)
 	if err != nil {
 		t.Fatalf("err = %v", err)
@@ -78,7 +79,7 @@ func TestChangeChainResticUnreachableContinuesNone(t *testing.T) {
 // edit, so the worker does not re-check a per-job confirmation.
 func TestChangeChainNoneWinnerRuns(t *testing.T) {
 	e := newEnv(t)
-	c := change{name: "update", methods: []string{snapshot.MethodNone}, apply: okApply}
+	c := change{name: "update", methods: []rollback.Method{rollback.MethodNone}, apply: okApply}
 	res, err := e.p.runChange(context.Background(), e.stack, c)
 	if err != nil {
 		t.Fatalf("err = %v", err)
@@ -92,7 +93,7 @@ func TestChangeChainNoneWinnerRuns(t *testing.T) {
 func TestChangeChainExhausted(t *testing.T) {
 	e := newEnv(t)
 	e.restic.failOn["CheckRepo"] = errBoom
-	c := change{name: "update", methods: []string{snapshot.MethodRestic}, apply: okApply}
+	c := change{name: "update", methods: []rollback.Method{rollback.MethodRestic}, apply: okApply}
 	_, err := e.p.runChange(context.Background(), e.stack, c)
 	if !errors.Is(err, ErrNoAvailableMethod) || !strings.Contains(err.Error(), "repository not reachable") {
 		t.Fatalf("err = %v", err)
@@ -109,7 +110,7 @@ func TestChangeChainNoneWinnerLogsQuietly(t *testing.T) {
 	var buf bytes.Buffer
 	e := newEnv(t)
 	e.p.Logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	c := change{name: "update", methods: []string{snapshot.MethodNone}, apply: okApply}
+	c := change{name: "update", methods: []rollback.Method{rollback.MethodNone}, apply: okApply}
 	if _, err := e.p.runChange(context.Background(), e.stack, c); err != nil {
 		t.Fatalf("err = %v", err)
 	}
@@ -128,7 +129,7 @@ func TestChangeChainNoneAfterFailureLogsLoudly(t *testing.T) {
 	e := newEnv(t)
 	e.p.Logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	e.restic.failOn["CheckRepo"] = errBoom
-	c := change{name: "update", methods: []string{snapshot.MethodRestic, snapshot.MethodNone}, apply: okApply}
+	c := change{name: "update", methods: []rollback.Method{rollback.MethodRestic, rollback.MethodNone}, apply: okApply}
 	if _, err := e.p.runChange(context.Background(), e.stack, c); err != nil {
 		t.Fatalf("err = %v", err)
 	}
@@ -146,8 +147,8 @@ func TestChangeChainDroppedEntrySkippedQuietly(t *testing.T) {
 	var buf bytes.Buffer
 	e := newEnv(t)
 	e.p.Logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	c := change{name: "update", methods: []string{snapshot.MethodTar},
-		drops: []MethodDrop{{Method: snapshot.MethodRestic, Reason: "the stack has no repository configured"}},
+	c := change{name: "update", methods: []rollback.Method{rollback.MethodTar},
+		drops: []rollback.Drop{{Method: rollback.MethodRestic, Reason: "the stack has no repository configured"}},
 		apply: okApply}
 	res, err := e.p.runChange(context.Background(), e.stack, c)
 	if err != nil {
@@ -169,8 +170,8 @@ func TestChangeChainDroppedEntrySkippedQuietly(t *testing.T) {
 func TestChangeChainExhaustedNamesDrops(t *testing.T) {
 	e := newEnv(t)
 	e.restic.failOn["CheckRepo"] = errBoom
-	c := change{name: "update", methods: []string{snapshot.MethodRestic},
-		drops: []MethodDrop{{Method: snapshot.MethodNone, Reason: "STACKBELAY_ALLOW_NO_BACKUP is not set"}},
+	c := change{name: "update", methods: []rollback.Method{rollback.MethodRestic},
+		drops: []rollback.Drop{{Method: rollback.MethodNone, Reason: "STACKBELAY_ALLOW_NO_BACKUP is not set"}},
 		apply: okApply}
 	_, err := e.p.runChange(context.Background(), e.stack, c)
 	if !errors.Is(err, ErrNoAvailableMethod) ||

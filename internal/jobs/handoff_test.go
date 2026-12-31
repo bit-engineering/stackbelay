@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bit-engineering/stackbelay/internal/snapshot"
+	"github.com/bit-engineering/stackbelay/internal/rollback"
 )
 
 const testJobID = "01JCZ8G3T4S5V6W7X8Y9Z0ABCD"
@@ -53,12 +53,12 @@ func TestUpdateSpecRoundTrip(t *testing.T) {
 // entries dropped by configuration.
 func TestUpdateSpecChainRoundTrip(t *testing.T) {
 	for _, want := range []Spec{
-		{ID: testJobID, Type: TypeUpdate, Stack: "web", Methods: []string{snapshot.MethodRestic, snapshot.MethodReflink, snapshot.MethodTar, snapshot.MethodNone}},
-		{ID: testJobID, Type: TypeUpdate, Stack: "web", Methods: []string{snapshot.MethodTar},
-			MethodDrops: []MethodDrop{{Method: snapshot.MethodRestic, Reason: "the stack has no repository configured"}}},
-		{ID: testJobID, Type: TypeComposeApply, Stack: "web", Methods: []string{snapshot.MethodNone}, NoBackup: true,
+		{ID: testJobID, Type: TypeUpdate, Stack: "web", Methods: []string{"restic", "reflink", "tar", "none"}},
+		{ID: testJobID, Type: TypeUpdate, Stack: "web", Methods: []string{"tar"},
+			MethodDrops: []rollback.Drop{{Method: rollback.MethodRestic, Reason: "the stack has no repository configured"}}},
+		{ID: testJobID, Type: TypeComposeApply, Stack: "web", Methods: []string{"none"}, NoBackup: true,
 			ComposeSHA256: strings.Repeat("a", 64), ComposeBaseSHA256: strings.Repeat("b", 64)},
-		{ID: testJobID, Type: TypeUpdate, Stack: "web", Methods: []string{snapshot.MethodNone}},
+		{ID: testJobID, Type: TypeUpdate, Stack: "web", Methods: []string{"none"}},
 	} {
 		dir := t.TempDir()
 		if err := WriteSpec(dir, want); err != nil {

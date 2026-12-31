@@ -13,7 +13,7 @@ import (
 	"syscall"
 
 	"github.com/bit-engineering/stackbelay/internal/docker"
-	"github.com/bit-engineering/stackbelay/internal/snapshot"
+	"github.com/bit-engineering/stackbelay/internal/rollback"
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 )
 
@@ -37,7 +37,7 @@ type ComposeApplyOptions struct {
 	// Backup, Methods, MethodDrops and CarryOver: see UpdateOptions.
 	Backup      bool
 	Methods     []string
-	MethodDrops []MethodDrop
+	MethodDrops []rollback.Drop
 	CarryOver   string
 	// PreviousCopy, if set, is where the current compose file is saved
 	// before it is replaced (the job directory), for a manual revert.
@@ -46,19 +46,6 @@ type ComposeApplyOptions struct {
 	// it is replaced (the job directory), for a manual revert; only when
 	// the .env existed.
 	EnvPreviousCopy string
-}
-
-// methods returns the rollback-method chain, deriving a single-entry
-// chain from Backup when Methods is empty (issue #76); see
-// UpdateOptions.methods.
-func (o ComposeApplyOptions) methods() []string {
-	if len(o.Methods) > 0 {
-		return o.Methods
-	}
-	if o.Backup {
-		return []string{snapshot.MethodRestic}
-	}
-	return []string{snapshot.MethodNone}
 }
 
 // SHA256Hex returns the SHA-256 of b as lowercase hex.
@@ -93,7 +80,7 @@ func (p *Pipeline) ComposeApply(ctx context.Context, stack stacks.Stack, opts Co
 	// to restore them when a write fails.
 	var curCompose, curEnv []byte
 	var envExisted bool
-	methods := opts.methods()
+	methods := rollback.Derive(rollback.FromStrings(opts.Methods), opts.Backup)
 	return p.runChange(ctx, stack, change{
 		name: "compose-apply", methods: methods, drops: opts.MethodDrops, carryOver: opts.CarryOver,
 		prepare: func(context.Context, []docker.ServiceState, []string) error {

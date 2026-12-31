@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/bit-engineering/stackbelay/internal/docker"
+	"github.com/bit-engineering/stackbelay/internal/rollback"
 	"github.com/bit-engineering/stackbelay/internal/snapshot"
 )
 
@@ -18,7 +19,7 @@ import (
 func tarChange(modify func() error) change {
 	return change{
 		name:    "compose-apply",
-		methods: []string{snapshot.MethodTar},
+		methods: []rollback.Method{rollback.MethodTar},
 		apply: func(ctx context.Context, before []docker.ServiceState, running []string) (start, verify []string, changed bool, err error) {
 			if modify != nil {
 				if err := modify(); err != nil {
@@ -173,7 +174,7 @@ func TestTarChangeCancelledAfterSnapshotRetains(t *testing.T) {
 	defer cancel()
 	c := change{
 		name:    "compose-apply",
-		methods: []string{snapshot.MethodTar},
+		methods: []rollback.Method{rollback.MethodTar},
 		apply: func(ctx context.Context, before []docker.ServiceState, running []string) (start, verify []string, changed bool, err error) {
 			cancel()
 			return nil, nil, false, context.Canceled

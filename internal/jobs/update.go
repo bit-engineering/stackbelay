@@ -7,7 +7,7 @@ import (
 	"slices"
 
 	"github.com/bit-engineering/stackbelay/internal/docker"
-	"github.com/bit-engineering/stackbelay/internal/snapshot"
+	"github.com/bit-engineering/stackbelay/internal/rollback"
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 )
 
@@ -22,25 +22,13 @@ type UpdateOptions struct {
 	// MethodDrops lists the entries unavailable by configuration (issue
 	// #76): skipped by the worker's walk, named when no entry wins. See
 	// Spec.MethodDrops.
-	MethodDrops []MethodDrop
+	MethodDrops []rollback.Drop
 	// Backup derives the chain when Methods is empty: true means restic,
 	// false means none (the manual worker command --no-backup).
 	Backup bool
 	// CarryOver is passed to the rollback restore (see
 	// RestoreOptions.CarryOver).
 	CarryOver string
-}
-
-// methods returns the rollback-method chain, deriving a single-entry
-// chain from Backup when Methods is empty (issue #76).
-func (o UpdateOptions) methods() []string {
-	if len(o.Methods) > 0 {
-		return o.Methods
-	}
-	if o.Backup {
-		return []string{snapshot.MethodRestic}
-	}
-	return []string{snapshot.MethodNone}
 }
 
 // Update runs the update pipeline for a running stack (see "Update
@@ -51,7 +39,7 @@ func (o UpdateOptions) methods() []string {
 // ends after the pull, without snapshots and without stopping anything.
 func (p *Pipeline) Update(ctx context.Context, stack stacks.Stack, opts UpdateOptions) (ChangeResult, error) {
 	log := p.logger().With("stack", stack.Name, "job", "update")
-	methods := opts.methods()
+	methods := rollback.Derive(rollback.FromStrings(opts.Methods), opts.Backup)
 	return p.runChange(ctx, stack, change{
 		name: "update", methods: methods, drops: opts.MethodDrops, carryOver: opts.CarryOver, requireRunning: true,
 		prepare: func(ctx context.Context, services []docker.ServiceState, running []string) error {

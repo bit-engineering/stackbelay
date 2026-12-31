@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/bit-engineering/stackbelay/internal/docker"
-	"github.com/bit-engineering/stackbelay/internal/snapshot"
+	"github.com/bit-engineering/stackbelay/internal/rollback"
 )
 
 // Issue #70: the problem-set helpers.
@@ -166,7 +166,7 @@ func TestChangeStateDelta(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			e := rollbackEnv(t)
 			tt.setup(e)
-			c := change{name: "update", methods: []string{snapshot.MethodRestic}, apply: okApply}
+			c := change{name: "update", methods: []rollback.Method{rollback.MethodRestic}, apply: okApply}
 			res, err := e.p.runChange(context.Background(), e.stack, c)
 			if tt.wantErr == "" {
 				if err != nil {

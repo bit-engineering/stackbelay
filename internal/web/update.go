@@ -12,6 +12,7 @@ import (
 	"github.com/bit-engineering/stackbelay/internal/auth"
 	"github.com/bit-engineering/stackbelay/internal/docker"
 	"github.com/bit-engineering/stackbelay/internal/jobs"
+	"github.com/bit-engineering/stackbelay/internal/rollback"
 	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
@@ -133,7 +134,7 @@ func (s *Server) loadUpdatePage(w http.ResponseWriter, r *http.Request) (updateP
 		s.internalError(w, r, "loading repository", err)
 		return updatePage{}, st, false
 	}
-	sel := st.SelectMethods(hasRepo, s.AllowNoBackup, s.reflinkOK(st))
+	sel := rollback.Select(rollback.FromStrings(st.Methods()), hasRepo, s.AllowNoBackup, s.reflinkOK(st))
 	page := updatePage{
 		Stack:       st,
 		CSRF:        authFrom(r.Context()).Session.CSRFToken,
@@ -145,7 +146,7 @@ func (s *Server) loadUpdatePage(w http.ResponseWriter, r *http.Request) (updateP
 		page.NoBackupMessage = gateMessage(sel)
 	}
 	page.WithoutRollback = sel.WonWithoutSnapshot
-	page.RollbackChain = strings.Join(sel.Chain, ",")
+	page.RollbackChain = strings.Join(rollback.ToStrings(sel.Chain), ",")
 	page.NeedsRepo = sel.NeedsRepo()
 	return page, st, true
 }

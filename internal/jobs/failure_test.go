@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/bit-engineering/stackbelay/internal/docker"
+	"github.com/bit-engineering/stackbelay/internal/rollback"
 	"github.com/bit-engineering/stackbelay/internal/snapshot"
 )
 
@@ -47,7 +48,7 @@ func TestChangeFailureCodeContinueWithout(t *testing.T) {
 	e.docker.failOn["WaitHealthy"] = errBoom
 	e.docker.afterUp = append([]docker.ServiceState(nil), e.docker.services...)
 	e.docker.afterUp[0].Health = "unhealthy" // a new problem after the change
-	c := change{name: "update", methods: []string{snapshot.MethodNone}, apply: okApply}
+	c := change{name: "update", methods: []rollback.Method{rollback.MethodNone}, apply: okApply}
 	_, err := e.p.runChange(context.Background(), e.stack, c)
 	if CodeOf(err) != CodeContinueWithout {
 		t.Errorf("code = %q, want %q (err: %v)", CodeOf(err), CodeContinueWithout, err)
@@ -61,7 +62,7 @@ func TestChangeFailureCodeRetainedSnapshot(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(snapshot.Dir(e.stack.Dir), snapshot.ReflinkDirName), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	c := change{name: "update", methods: []string{snapshot.MethodReflink}, apply: okApply}
+	c := change{name: "update", methods: []rollback.Method{rollback.MethodReflink}, apply: okApply}
 	_, err := e.p.runChange(context.Background(), e.stack, c)
 	if CodeOf(err) != CodeRetainedSnapshot {
 		t.Errorf("code = %q, want %q (err: %v)", CodeOf(err), CodeRetainedSnapshot, err)
@@ -73,7 +74,7 @@ func TestChangeFailureCodeRetainedSnapshot(t *testing.T) {
 func TestChangeFailureCodeNoMethod(t *testing.T) {
 	e := newEnv(t)
 	e.restic.failOn["CheckRepo"] = errBoom // the only entry, restic, is unavailable
-	c := change{name: "update", methods: []string{snapshot.MethodRestic}, apply: okApply}
+	c := change{name: "update", methods: []rollback.Method{rollback.MethodRestic}, apply: okApply}
 	_, err := e.p.runChange(context.Background(), e.stack, c)
 	if CodeOf(err) != CodeNoMethod {
 		t.Errorf("code = %q, want %q (err: %v)", CodeOf(err), CodeNoMethod, err)

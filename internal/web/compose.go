@@ -17,6 +17,7 @@ import (
 	"github.com/bit-engineering/stackbelay/internal/auth"
 	"github.com/bit-engineering/stackbelay/internal/docker"
 	"github.com/bit-engineering/stackbelay/internal/jobs"
+	"github.com/bit-engineering/stackbelay/internal/rollback"
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 	"github.com/bit-engineering/stackbelay/internal/store"
 )
@@ -98,9 +99,9 @@ func (s *Server) loadComposeTab(r *http.Request, st store.Stack) (composeTab, st
 		return page, stacks.Stack{}, err
 	}
 	page.HasRepo = err == nil
-	sel := st.SelectMethods(page.HasRepo, s.AllowNoBackup, s.reflinkOK(st))
+	sel := rollback.Select(rollback.FromStrings(st.Methods()), page.HasRepo, s.AllowNoBackup, s.reflinkOK(st))
 	page.WithoutRollback = sel.WonWithoutSnapshot
-	page.RollbackChain = strings.Join(sel.Chain, ",")
+	page.RollbackChain = strings.Join(rollback.ToStrings(sel.Chain), ",")
 	page.NeedsRepo = sel.NeedsRepo()
 	if len(sel.Chain) == 0 {
 		page.NoBackupMessage = gateMessage(sel)

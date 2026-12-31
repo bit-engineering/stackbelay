@@ -16,8 +16,8 @@ import (
 
 	"github.com/bit-engineering/stackbelay/internal/docker"
 	"github.com/bit-engineering/stackbelay/internal/jobs"
+	"github.com/bit-engineering/stackbelay/internal/rollback"
 	"github.com/bit-engineering/stackbelay/internal/secrets"
-	"github.com/bit-engineering/stackbelay/internal/snapshot"
 	"github.com/bit-engineering/stackbelay/internal/store"
 )
 
@@ -586,7 +586,7 @@ func TestUpdateRepositoryHandling(t *testing.T) {
 		t.Fatalf("update without repository and default list: %+v", got)
 	}
 	if spec := readSpec(withDefault.ID); !reflect.DeepEqual(spec.Methods, []string{"tar"}) ||
-		!reflect.DeepEqual(spec.MethodDrops, []jobs.MethodDrop{
+		!reflect.DeepEqual(spec.MethodDrops, []rollback.Drop{
 			{Method: "restic", Reason: "the stack has no repository configured"},
 			{Method: "reflink", Reason: "the filesystem does not support reflink copies (needs btrfs, XFS or OCFS2)"},
 		}) {
@@ -708,7 +708,7 @@ func TestRollbackMethodSelection(t *testing.T) {
 	if got := e.job(j.ID).State; got != jobs.StateRunning {
 		t.Fatalf("web update: %+v", e.job(j.ID))
 	}
-	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{snapshot.MethodRestic, snapshot.MethodTar}) {
+	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{"restic", "tar"}) {
 		t.Errorf("web spec: %+v", spec)
 	}
 	done(j.ID)
@@ -720,8 +720,8 @@ func TestRollbackMethodSelection(t *testing.T) {
 	if got := e.job(j.ID).State; got != jobs.StateRunning {
 		t.Fatalf("norepo default: %+v", e.job(j.ID))
 	}
-	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{snapshot.MethodTar}) ||
-		len(spec.MethodDrops) != 2 || spec.MethodDrops[0].Method != snapshot.MethodRestic || spec.MethodDrops[1].Method != snapshot.MethodReflink {
+	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{"tar"}) ||
+		len(spec.MethodDrops) != 2 || spec.MethodDrops[0].Method != rollback.MethodRestic || spec.MethodDrops[1].Method != rollback.MethodReflink {
 		t.Errorf("norepo default spec: %+v", spec)
 	}
 	done(j.ID)
@@ -737,7 +737,7 @@ func TestRollbackMethodSelection(t *testing.T) {
 	}
 	j = e.submit("web", jobs.TypeUpdate, store.JobOptions{})
 	e.d.Step(ctx)
-	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{snapshot.MethodRestic, snapshot.MethodTar}) {
+	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{"restic", "tar"}) {
 		t.Errorf("canonical spec: %+v", spec)
 	}
 	done(j.ID)
@@ -756,7 +756,7 @@ func TestRollbackMethodSelection(t *testing.T) {
 	if got := e.job(j.ID).State; got != jobs.StateRunning {
 		t.Fatalf("norepo tar update: %+v", e.job(j.ID))
 	}
-	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{snapshot.MethodTar}) {
+	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{"tar"}) {
 		t.Errorf("norepo tar spec: %+v", spec)
 	}
 	done(j.ID)
@@ -770,7 +770,7 @@ func TestRollbackMethodSelection(t *testing.T) {
 	if got := e.job(j.ID).State; got != jobs.StateRunning {
 		t.Fatalf("norepo none update: %+v", e.job(j.ID))
 	}
-	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{snapshot.MethodNone}) {
+	if spec := readSpec(j.ID); !reflect.DeepEqual(spec.Methods, []string{"none"}) {
 		t.Errorf("norepo none spec: %+v", spec)
 	}
 	done(j.ID)

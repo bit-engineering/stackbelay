@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/bit-engineering/stackbelay/internal/rollback"
 )
 
 func TestSyncStacks(t *testing.T) {
@@ -63,7 +65,7 @@ func TestRollbackMethods(t *testing.T) {
 	// The default (issue #76/#78): restic, reflink and tar — tar works
 	// without any setup, reflink and restic are pre-armed until their
 	// precondition holds (a supporting filesystem, an assigned repository).
-	if st.RollbackMethods != DefaultRollbackMethods || !reflect.DeepEqual(st.Methods(), []string{"restic", "reflink", "tar"}) {
+	if st.RollbackMethods != rollback.DefaultCSV || !reflect.DeepEqual(st.Methods(), []string{"restic", "reflink", "tar"}) {
 		t.Fatalf("default rollback methods: %+v", st)
 	}
 
@@ -93,13 +95,6 @@ func TestRollbackMethods(t *testing.T) {
 		t.Errorf("SetRollbackMethods on unknown stack: %v", err)
 	}
 
-	// Parse/format round trip.
-	if got := ParseRollbackMethods(FormatRollbackMethods([]string{"restic", "tar"})); !reflect.DeepEqual(got, []string{"restic", "tar"}) {
-		t.Errorf("parse/format round trip: %v", got)
-	}
-	if got := ParseRollbackMethods(""); got != nil {
-		t.Errorf("ParseRollbackMethods(\"\") = %v", got)
-	}
 }
 
 func TestStackByName(t *testing.T) {
@@ -274,60 +269,6 @@ func TestSetStackIntent(t *testing.T) {
 	}
 	if err := s.SetStackIntent(ctx, 999, BackupRequired, RunAlways, ""); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown stack: %v", err)
-	}
-}
-
-func TestSelectMethods(t *testing.T) {
-	// Issue #76/#77: the configuration-level evaluation of the method
-	// list — the chain the dispatcher hands to the worker and the web
-	// gates derive from.
-	for _, tc := range []struct {
-		name          string
-		list          string
-		hasRepo       bool
-		allowNoBackup bool
-		reflinkOK     bool
-		wantChain     []string
-		wantWon       bool
-		wantNeedsRepo bool
-		wantDrops     int
-	}{
-		{"restic only, repo", "restic", true, false, false, []string{"restic"}, false, true, 0},
-		{"restic only, no repo", "restic", false, false, false, nil, false, false, 1},
-		{"default list, repo, reflink ok", "restic,reflink,tar", true, false, true, []string{"restic", "reflink", "tar"}, false, false, 0},
-		{"default list, repo, no reflink", "restic,reflink,tar", true, false, false, []string{"restic", "tar"}, false, false, 1},
-		{"default list, no repo, reflink ok", "restic,reflink,tar", false, false, true, []string{"reflink", "tar"}, false, false, 1},
-		{"default list, no repo, no reflink", "restic,reflink,tar", false, false, false, []string{"tar"}, false, false, 2},
-		{"restic+none, repo, gate open", "restic,none", true, true, false, []string{"restic", "none"}, false, false, 0},
-		{"restic+none, repo, gate closed", "restic,none", true, false, false, []string{"restic"}, false, true, 1},
-		{"restic+none, no repo, gate open", "restic,none", false, true, false, []string{"none"}, true, false, 1},
-		{"restic+none, no repo, gate closed", "restic,none", false, false, false, nil, false, false, 2},
-		{"reflink+none, reflink ok, gate open", "reflink,none", false, true, true, []string{"reflink", "none"}, false, false, 0},
-		{"reflink+none, no reflink, gate open", "reflink,none", false, true, false, []string{"none"}, true, false, 1},
-		{"tar only, no repo", "tar", false, false, false, []string{"tar"}, false, false, 0},
-		{"tar before none", "tar,none", false, true, false, []string{"tar", "none"}, false, false, 0},
-		{"stored non-canonically: none,tar", "none,tar", false, true, false, []string{"tar", "none"}, false, false, 0},
-		{"stored non-canonically: tar,restic", "tar,restic", true, false, false, []string{"restic", "tar"}, false, false, 0},
-		{"reflink before restic stored non-canonically", "tar,reflink,restic", true, false, true, []string{"restic", "reflink", "tar"}, false, false, 0},
-		{"none only, gate open", "none", false, true, false, []string{"none"}, true, false, 0},
-		{"none only, gate closed", "none", true, false, false, nil, false, false, 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			st := Stack{RollbackMethods: tc.list}
-			sel := st.SelectMethods(tc.hasRepo, tc.allowNoBackup, tc.reflinkOK)
-			if !reflect.DeepEqual(sel.Chain, tc.wantChain) {
-				t.Errorf("chain = %v, want %v", sel.Chain, tc.wantChain)
-			}
-			if sel.WonWithoutSnapshot != tc.wantWon {
-				t.Errorf("WonWithoutSnapshot = %t, want %t", sel.WonWithoutSnapshot, tc.wantWon)
-			}
-			if sel.NeedsRepo() != tc.wantNeedsRepo {
-				t.Errorf("NeedsRepo = %t, want %t", sel.NeedsRepo(), tc.wantNeedsRepo)
-			}
-			if len(sel.Dropped) != tc.wantDrops {
-				t.Errorf("dropped = %v, want %d entries", sel.Dropped, tc.wantDrops)
-			}
-		})
 	}
 }
 

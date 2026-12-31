@@ -33,15 +33,6 @@ const DirName = ".stackbelay-snapshot"
 // TarFile is the tar.zst snapshot file name inside DirName.
 const TarFile = "snapshot.tar.zst"
 
-// Rollback methods of the ordered list (issue #76): at job start the first
-// checked and available method wins.
-const (
-	MethodRestic  = "restic"  // restic snapshot of the configured repository
-	MethodReflink = "reflink" // FICLONE copy inside the stack directory (issue #78)
-	MethodTar     = "tar"     // tar.zst copy inside the stack directory
-	MethodNone    = "none"    // continue without (DANGEROUS, gated by issue #77)
-)
-
 // Dir returns the snapshot directory inside the stack directory.
 func Dir(stackDir string) string { return filepath.Join(stackDir, DirName) }
 

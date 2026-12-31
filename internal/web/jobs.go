@@ -17,6 +17,7 @@ import (
 	"github.com/bit-engineering/stackbelay/internal/dispatch"
 	"github.com/bit-engineering/stackbelay/internal/jobs"
 	"github.com/bit-engineering/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/rollback"
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 	"github.com/bit-engineering/stackbelay/internal/store"
 )
@@ -45,13 +46,13 @@ func (s *Server) jobsUnavailable() string {
 // (issue #76) has no entry available by configuration — the same error the
 // dispatcher fails the job with, naming the unavailable entries with their
 // reasons when there are any.
-func gateMessage(sel store.MethodSelection) string {
+func gateMessage(sel rollback.Selection) string {
 	if len(sel.Dropped) == 0 {
 		return store.ErrNoRollbackMethod.Error()
 	}
 	reasons := make([]string, 0, len(sel.Dropped))
 	for _, d := range sel.Dropped {
-		reasons = append(reasons, d.Method+": "+d.Reason)
+		reasons = append(reasons, string(d.Method)+": "+d.Reason)
 	}
 	return store.ErrNoRollbackMethod.Error() + " (" + strings.Join(reasons, "; ") + ")"
 }

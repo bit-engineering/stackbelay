@@ -12,6 +12,7 @@ import (
 
 	"github.com/bit-engineering/stackbelay/internal/auth"
 	"github.com/bit-engineering/stackbelay/internal/jobs"
+	"github.com/bit-engineering/stackbelay/internal/rollback"
 	"github.com/bit-engineering/stackbelay/internal/scheduler"
 	"github.com/bit-engineering/stackbelay/internal/store"
 )
@@ -110,7 +111,7 @@ func (s *Server) createSchedule(w http.ResponseWriter, r *http.Request) {
 			s.internalError(w, r, "loading repository", err)
 			return
 		}
-		sel := st.SelectMethods(hasRepo, s.AllowNoBackup, s.reflinkOK(st))
+		sel := rollback.Select(rollback.FromStrings(st.Methods()), hasRepo, s.AllowNoBackup, s.reflinkOK(st))
 		if len(sel.Chain) == 0 {
 			fail(gateMessage(sel))
 			return

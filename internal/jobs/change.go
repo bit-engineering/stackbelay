@@ -13,6 +13,7 @@ import (
 
 	"github.com/bit-engineering/stackbelay/internal/docker"
 	"github.com/bit-engineering/stackbelay/internal/restic"
+	"github.com/bit-engineering/stackbelay/internal/rollback"
 	"github.com/bit-engineering/stackbelay/internal/snapshot"
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 )
@@ -64,18 +65,18 @@ type change struct {
 	// methods is the rollback-method chain (issue #76): the manager's
 	// configuration-level selection from the stack's list, walked by
 	// runChange at job start (see Pipeline.resolveMethod).
-	methods []string
+	methods []rollback.Method
 	// drops lists the entries unavailable by configuration (issue #76):
 	// skipped in the walk, info-logged with their reason, not tried and
 	// not counted as positions; named in the error when no entry wins.
 	// See Spec.MethodDrops.
-	drops []MethodDrop
+	drops []rollback.Drop
 	// rest is the chain remaining after the resolved method (issue #78):
 	// the snapshot-time fallback walks it when the reflink copy fails.
-	rest []string
+	rest []rollback.Method
 	// method is the resolved rollback method, set by runChange after
-	// walking the chain: snapshot.MethodRestic, MethodTar or MethodNone.
-	method    string
+	// walking the chain: rollback.MethodRestic, MethodTar or MethodNone.
+	method    rollback.Method
 	carryOver string // see RestoreOptions.CarryOver (for the rollback)
 	// requireRunning refuses a stack without running services.
 	requireRunning bool
@@ -92,18 +93,18 @@ type change struct {
 }
 
 // restic reports whether the change uses the repository snapshots.
-func (c change) restic() bool { return c.method == snapshot.MethodRestic }
+func (c change) restic() bool { return c.method == rollback.MethodRestic }
 
 // none reports whether the change runs without any snapshot or rollback.
-func (c change) none() bool { return c.method == snapshot.MethodNone }
+func (c change) none() bool { return c.method == rollback.MethodNone }
 
 // tar reports whether the change uses the ephemeral tar.zst snapshot
 // inside the stack directory (issue #76).
-func (c change) tar() bool { return c.method == snapshot.MethodTar }
+func (c change) tar() bool { return c.method == rollback.MethodTar }
 
 // reflink reports whether the change uses the ephemeral reflink copy
 // inside the stack directory (issue #78).
-func (c change) reflink() bool { return c.method == snapshot.MethodReflink }
+func (c change) reflink() bool { return c.method == rollback.MethodReflink }
 
 // snapshotRef renders the snapshot reference of a result for messages:
 // restic snapshot ids are shortened, the ephemeral methods' names (the
@@ -137,18 +138,18 @@ func (c change) snapshotRef(id string) string {
 // entry winning means an earlier tried entry failed at runtime — exactly
 // one warning with the reasons. No entry winning fails the job; the
 // failed-job path logs the error and notifies.
-func (p *Pipeline) resolveMethod(ctx context.Context, log *slog.Logger, stack stacks.Stack, methods []string, drops []MethodDrop) (method string, rest []string, err error) {
+func (p *Pipeline) resolveMethod(ctx context.Context, log *slog.Logger, stack stacks.Stack, methods []rollback.Method, drops []rollback.Drop) (method rollback.Method, rest []rollback.Method, err error) {
 	var reasons []string
 	for _, d := range drops {
 		log.Info("rollback method unavailable by configuration; skipping",
 			"method", d.Method, "reason", d.Reason, "stack", stack.Name)
-		reasons = append(reasons, d.Method+": "+d.Reason)
+		reasons = append(reasons, string(d.Method)+": "+d.Reason)
 	}
 	tried := 0
 	for i, m := range methods {
 		tried++
 		switch m {
-		case snapshot.MethodRestic:
+		case rollback.MethodRestic:
 			if err := p.Restic.CheckRepo(ctx, p.Repo); err != nil {
 				log.Info("rollback method restic unavailable: repository not reachable; trying the next entry",
 					"stack", stack.Name, "error", err)
@@ -157,7 +158,7 @@ func (p *Pipeline) resolveMethod(ctx context.Context, log *slog.Logger, stack st
 			}
 			logWonMethod(log, stack, tried, m, reasons)
 			return m, methods[i+1:], nil
-		case snapshot.MethodReflink:
+		case rollback.MethodReflink:
 			if p.Reflink == nil {
 				log.Info("rollback method reflink unavailable: no engine; trying the next entry", "stack", stack.Name)
 				reasons = append(reasons, "reflink: no engine")
@@ -171,15 +172,15 @@ func (p *Pipeline) resolveMethod(ctx context.Context, log *slog.Logger, stack st
 			}
 			logWonMethod(log, stack, tried, m, reasons)
 			return m, methods[i+1:], nil
-		case snapshot.MethodTar:
+		case rollback.MethodTar:
 			logWonMethod(log, stack, tried, m, reasons)
 			return m, methods[i+1:], nil
-		case snapshot.MethodNone:
+		case rollback.MethodNone:
 			logWonMethod(log, stack, tried, m, reasons)
 			return m, methods[i+1:], nil
 		default:
 			log.Info("unknown rollback method in chain, skipping", "method", m, "stack", stack.Name)
-			reasons = append(reasons, m+": unknown method")
+			reasons = append(reasons, string(m)+": unknown method")
 		}
 	}
 	if len(reasons) > 0 {
@@ -193,21 +194,21 @@ func (p *Pipeline) resolveMethod(ctx context.Context, log *slog.Logger, stack st
 // configuration (info); a later tried entry winning means earlier tried
 // entries failed at runtime — one warning with the reasons.
 // continue-without always names the consequence.
-func logWonMethod(log *slog.Logger, stack stacks.Stack, tried int, method string, reasons []string) {
+func logWonMethod(log *slog.Logger, stack stacks.Stack, tried int, method rollback.Method, reasons []string) {
 	if tried == 1 {
-		if method == snapshot.MethodNone {
+		if method == rollback.MethodNone {
 			log.Info("continuing without a rollback point (continue-without is the first tried entry)",
 				"stack", stack.Name)
 		} else {
-			log.Info("rollback method "+method+" (first tried entry)", "stack", stack.Name)
+			log.Info("rollback method "+string(method)+" (first tried entry)", "stack", stack.Name)
 		}
 		return
 	}
-	if method == snapshot.MethodNone {
+	if method == rollback.MethodNone {
 		log.Warn("continuing WITHOUT a rollback point: continue-without won after earlier tried entries failed",
 			"stack", stack.Name, "tried", tried, "failed", reasons)
 	} else {
-		log.Warn("rollback method "+method+" won after earlier tried entries failed",
+		log.Warn("rollback method "+string(method)+" won after earlier tried entries failed",
 			"stack", stack.Name, "tried", tried, "failed", reasons)
 	}
 }
@@ -519,7 +520,7 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 // snapshot reference that actually ran, so cleanup and rollback follow
 // them. An exhausted chain fails the job (the stack was not changed; the
 // old containers start again).
-func (p *Pipeline) snapshotFallback(dctx context.Context, log *slog.Logger, stack stacks.Stack, rest []string, reflinkErr error) (method, snap string, err error) {
+func (p *Pipeline) snapshotFallback(dctx context.Context, log *slog.Logger, stack stacks.Stack, rest []rollback.Method, reflinkErr error) (method rollback.Method, snap string, err error) {
 	reasons := []string{"reflink: " + reflinkErr.Error()}
 	for _, m := range rest {
 		// The downtime timeout decides, not the error: an entry that
@@ -532,7 +533,7 @@ func (p *Pipeline) snapshotFallback(dctx context.Context, log *slog.Logger, stac
 			return "", "", fmt.Errorf("the snapshot fallback stopped at the downtime timeout (%s): %w", reasons[0], err)
 		}
 		switch m {
-		case snapshot.MethodTar:
+		case rollback.MethodTar:
 			log.Info("taking tar snapshot (fallback after the reflink failure)")
 			p.phase("tar snapshot")
 			if err := snapshot.Tar(dctx, stack.Dir); err != nil {
@@ -540,13 +541,13 @@ func (p *Pipeline) snapshotFallback(dctx context.Context, log *slog.Logger, stac
 				continue
 			}
 			log.Warn("continuing with the tar snapshot after the reflink failure", "stack", stack.Name)
-			return snapshot.MethodTar, snapshot.TarFile, nil
-		case snapshot.MethodNone:
+			return rollback.MethodTar, snapshot.TarFile, nil
+		case rollback.MethodNone:
 			log.Warn("continuing WITHOUT a rollback point: continue-without won after the reflink snapshot failed",
 				"stack", stack.Name, "failed", reasons)
-			return snapshot.MethodNone, "", nil
+			return rollback.MethodNone, "", nil
 		default:
-			reasons = append(reasons, m+": not a snapshot fallback")
+			reasons = append(reasons, string(m)+": not a snapshot fallback")
 		}
 	}
 	return "", "", coded(CodeNoMethod, fmt.Errorf("reflink snapshot failed and no fallback entry available: %s", strings.Join(reasons, "; ")))
