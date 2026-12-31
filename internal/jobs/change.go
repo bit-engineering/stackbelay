@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/bit-engineering/stackbelay/internal/docker"
-	"github.com/bit-engineering/stackbelay/internal/restic"
 	"github.com/bit-engineering/stackbelay/internal/rollback"
 	"github.com/bit-engineering/stackbelay/internal/snapshot"
 	"github.com/bit-engineering/stackbelay/internal/stacks"
@@ -91,9 +90,6 @@ type change struct {
 	// like a failed start (rollback).
 	apply func(ctx context.Context, before []docker.ServiceState, running []string) (start, verify []string, changed bool, err error)
 }
-
-// restic reports whether the change uses the repository snapshots.
-func (c change) restic() bool { return c.method == rollback.MethodRestic }
 
 // none reports whether the change runs without any snapshot or rollback.
 func (c change) none() bool { return c.method == rollback.MethodNone }
@@ -293,17 +289,18 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 		return res, err
 	}
 	c.method, c.rest = method, rest
-	// Ephemeral snapshot lifecycle (issue #76/#78): the tar or reflink
-	// snapshot is deleted after a success or a completed rollback; after
-	// a failure without rollback, a cancellation or a timeout it is
-	// retained as the manual recovery point (and refuses the next change,
-	// see the preflight above).
-	if c.tar() || c.reflink() {
+	engine := p.strategyFor(method)
+	// Ephemeral snapshot lifecycle: the tar or reflink snapshot is
+	// deleted after a success or a completed rollback; after a failure
+	// without rollback, a cancellation or a timeout it is retained as
+	// the manual recovery point (and refuses the next change, see the
+	// preflight above). The defer keeps the strategy the job started
+	// with: the snapshot-time fallback can switch the method mid-job.
+	if engine.ephemeral() {
+		initial := engine
 		defer func() {
 			if err == nil || res.RolledBack {
-				if cerr := snapshot.Cleanup(stack.Dir); cerr != nil {
-					log.Warn("removing the ephemeral snapshot failed", "error", cerr)
-				}
+				initial.discard(log, stack)
 				return
 			}
 			if retained := snapshot.Retained(stack.Dir); retained != "" {
@@ -353,8 +350,8 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 	}
 
 	// 3. Pre-stop snapshot (parent of the final one). Failure is not fatal.
-	if c.restic() && len(running) > 0 {
-		if res.PreStopSnapshot, err = p.preStopSnapshot(ctx, log, stack); err != nil {
+	if len(running) > 0 {
+		if res.PreStopSnapshot, err = engine.preStop(ctx, log, stack); err != nil {
 			return res, err
 		}
 	}
@@ -395,45 +392,27 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 		p.markStopped()
 	}
 
-	// 5. Final snapshot: the state the rollback returns to.
-	if c.restic() {
-		log.Info("taking final snapshot", "parent", res.PreStopSnapshot)
-		p.phase("final snapshot")
-		id, err := p.Restic.Backup(dctx, p.Repo, stack.Dir, restic.BackupOptions{
-			Host: p.Host, Tags: []string{TagFinal}, Parent: res.PreStopSnapshot,
-		})
-		res.Snapshot = id
-		if err != nil {
-			return res, p.downtimeErr(ctx, dctx, fmt.Errorf("final snapshot (the stack was not changed): %w", err))
-		}
-		log.Info("final snapshot done", "snapshot", id)
-	}
-	if c.tar() {
-		log.Info("taking tar snapshot")
-		p.phase("tar snapshot")
-		if err := snapshot.Tar(dctx, stack.Dir); err != nil {
-			return res, p.downtimeErr(ctx, dctx, fmt.Errorf("tar snapshot (the stack was not changed): %w", err))
-		}
-		res.Snapshot = snapshot.TarFile
-		log.Info("tar snapshot done", "file", filepath.Join(snapshot.Dir(stack.Dir), snapshot.TarFile))
-	}
-	if c.reflink() {
-		log.Info("taking reflink snapshot")
-		p.phase("reflink snapshot")
-		if err := p.Reflink.Copy(dctx, stack.Dir); err != nil {
-			// Entry failure at snapshot time (a filesystem boundary during
-			// the copy walk, a copy error): the list continues — fall back
-			// through the remaining chain, loud (issue #78, #76 logging
-			// policy). The stack was not changed yet.
-			log.Warn("reflink snapshot failed; trying the next entry", "stack", stack.Name, "error", err)
-			method, snap, ferr := p.snapshotFallback(dctx, log, stack, c.rest, err)
+	// 5. Final snapshot: the state the rollback returns to. The
+	// reference is recorded even when the take fails: a restic
+	// incomplete snapshot keeps its id, the ephemeral methods return
+	// "" on failure (their zero value).
+	ref, terr := engine.take(dctx, log, stack, res.PreStopSnapshot)
+	res.Snapshot = ref
+	if terr != nil {
+		if c.reflink() {
+			// Entry failure at snapshot time (a filesystem boundary
+			// during the copy walk, a copy error): the list continues —
+			// fall back through the remaining chain, loud. The stack
+			// was not changed yet.
+			log.Warn("reflink snapshot failed; trying the next entry", "stack", stack.Name, "error", terr)
+			method, snap, ferr := p.snapshotFallback(dctx, log, stack, c.rest, terr)
 			if ferr != nil {
 				return res, p.downtimeErr(ctx, dctx, ferr)
 			}
 			c.method, res.Snapshot = method, snap
+			engine = p.strategyFor(method)
 		} else {
-			res.Snapshot = snapshot.ReflinkDirName
-			log.Info("reflink snapshot done", "dir", filepath.Join(snapshot.Dir(stack.Dir), snapshot.ReflinkDirName))
+			return res, p.downtimeErr(ctx, dctx, terr)
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -514,17 +493,7 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 	// The restore's phases show as "rollback: ...".
 	p.phase("rollback")
 	p.phasePrefix = "rollback: "
-	var rerr error
-	switch {
-	case c.tar():
-		rerr = p.ephemeralRollback(rctx, log, stack, c.carryOver, "tar", snapshot.TarRestore)
-	case c.reflink():
-		rerr = p.ephemeralRollback(rctx, log, stack, c.carryOver, "reflink", p.Reflink.Restore)
-	default:
-		_, rerr = p.Restore(rctx, stack, RestoreOptions{
-			SnapshotID: res.Snapshot, skipSafetySnapshot: true, PinImages: true, CarryOver: c.carryOver,
-		})
-	}
+	rerr := engine.restore(rctx, log, stack, res.Snapshot, c.carryOver)
 	p.phasePrefix = ""
 	if rerr != nil {
 		log.Error("ROLLBACK FAILED; manual intervention required", "snapshot", res.Snapshot, "error", rerr)
