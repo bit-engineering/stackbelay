@@ -343,6 +343,18 @@ func (e *Error) Error() string {
 
 func (e *Error) Unwrap() error { return e.Err }
 
+// ErrorMessage returns the user-facing message of err: the restic
+// error's own Message() when err wraps a *Error anywhere in its chain
+// (errors.As), err.Error() otherwise. Callers that show restic
+// failures delegate here so the extraction lives in one place.
+func ErrorMessage(err error) string {
+	var re *Error
+	if errors.As(err, &re) {
+		return re.Message()
+	}
+	return err.Error()
+}
+
 // Message returns restic's own error message for display, e.g. "Fatal:
 // wrong password or no key found". With --json restic reports fatal errors
 // as {"message_type":"exit_error","message":...}; without such a line the

@@ -195,12 +195,7 @@ func (s *Server) listImport(w http.ResponseWriter, r *http.Request) {
 	cancel()
 	if err != nil {
 		s.Logger.Warn("listing snapshots for an import", "error", err)
-		msg := err.Error()
-		var re *restic.Error
-		if errors.As(err, &re) {
-			msg = re.Message()
-		}
-		fail(http.StatusBadRequest, "restic could not list the repository: "+truncate(msg, 300), importPage{New: page.New, RepoID: page.RepoID})
+		fail(http.StatusBadRequest, "restic could not list the repository: "+truncate(restic.ErrorMessage(err), 300), importPage{New: page.New, RepoID: page.RepoID})
 		return
 	}
 	candidates, err := s.importCandidates(ctx, snaps)

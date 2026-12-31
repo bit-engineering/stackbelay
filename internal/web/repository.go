@@ -242,13 +242,10 @@ func (e *refreshError) Error() string { return e.msg }
 // asRefreshError shortens a refresh error for display; restic output
 // never contains the credentials (see restic.CLI).
 func asRefreshError(err error) *refreshError {
-	msg := err.Error()
-	// errors.As finds a *restic.Error anywhere in the wrapped chain,
-	// like catching a specific exception type (or InnerException) in C#.
+	msg := restic.ErrorMessage(err)
+	// A timeout without a restic error of its own gets the timeout text.
 	var re *restic.Error
-	if errors.As(err, &re) {
-		msg = re.Message()
-	} else if errors.Is(err, context.DeadlineExceeded) {
+	if !errors.As(err, &re) && errors.Is(err, context.DeadlineExceeded) {
 		msg = "no answer within " + refreshTimeout.String()
 	}
 	return &refreshError{msg: truncate(msg, 300), noRepo: restic.IsNoRepository(err)}
@@ -319,12 +316,7 @@ func (s *Server) initRepository(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	if err := s.Repos.Init(initCtx, repo.Restic()); err != nil {
 		s.Logger.Warn("initializing repository", "repository", repo.Name, "error", err)
-		msg := err.Error()
-		var re *restic.Error
-		if errors.As(err, &re) {
-			msg = re.Message()
-		}
-		s.renderRepo(w, r, repo.ID, nil, pageView{Error: "restic could not initialize the repository: " + truncate(msg, 300)})
+		s.renderRepo(w, r, repo.ID, nil, pageView{Error: "restic could not initialize the repository: " + truncate(restic.ErrorMessage(err), 300)})
 		return
 	}
 	s.renderRepo(w, r, repo.ID, nil, s.checkRepository(ctx, repo.ID, "Repository initialized."))
