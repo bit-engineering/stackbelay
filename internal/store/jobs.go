@@ -509,6 +509,16 @@ func (s *Store) queryJobs(ctx context.Context, query string, args ...any) ([]Job
 	return out, rows.Err()
 }
 
+// queueRunningBlock is the running-job rule of the queue, shared by
+// ClaimNextJob (as NOT EXISTS: no running blocker may exist for a job to
+// start) and QueueState (as the blocker match). j is the candidate
+// blocking job, w the job being evaluated: a running job blocks a host
+// job (w.stack_id IS NULL) always, a stack job when it runs on the same
+// stack or is a host job. The queued-ahead rules are not shared: they
+// answer different questions in the two queries (eligibility to start
+// vs. what runs before a job).
+const queueRunningBlock = `j.state = :running AND (w.stack_id IS NULL OR j.stack_id IS w.stack_id OR j.stack_id IS NULL)`
+
 // ClaimNextJob marks the oldest queued job that may start as running and
 // returns it. ok is false if there is nothing to start: maxRunning jobs
 // (STACKBELAY_MAX_JOBS) run already, or no queued job may start.
@@ -516,6 +526,7 @@ func (s *Store) queryJobs(ctx context.Context, query string, args ...any) ([]Job
 // A stack job may start when its stack has no running job, no host job
 // runs and no host job was queued before it (so a host job is not starved
 // by a stream of stack jobs). A host job may start when no job at all runs.
+// The running-job rule is queueRunningBlock, shared with QueueState.
 // The unique indexes jobs_one_running_per_stack and jobs_one_running_host
 // back the locks in the database; claims are serialized by BEGIN IMMEDIATE.
 func (s *Store) ClaimNextJob(ctx context.Context, maxRunning int, now time.Time) (job Job, ok bool, err error) {
@@ -528,13 +539,11 @@ func (s *Store) ClaimNextJob(ctx context.Context, maxRunning int, now time.Time)
 			return err
 		}
 		err := tx.QueryRowContext(ctx,
-			`SELECT q.id FROM jobs q
-			 WHERE q.state = :queued AND :free AND (
-			   (q.stack_id IS NULL AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.state = :running))
-			   OR (q.stack_id IS NOT NULL
-			       AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.state = :running AND (r.stack_id = q.stack_id OR r.stack_id IS NULL))
-			       AND NOT EXISTS (SELECT 1 FROM jobs h WHERE h.state = :queued AND h.stack_id IS NULL AND h.id < q.id)))
-			 ORDER BY q.id LIMIT 1`,
+			`SELECT w.id FROM jobs w
+			 WHERE w.state = :queued AND :free
+			   AND NOT EXISTS (SELECT 1 FROM jobs j WHERE `+queueRunningBlock+`)
+			   AND (w.stack_id IS NULL OR NOT EXISTS (SELECT 1 FROM jobs h WHERE h.state = :queued AND h.stack_id IS NULL AND h.id < w.id))
+			 ORDER BY w.id LIMIT 1`,
 			sql.Named("queued", jobs.StateQueued), sql.Named("running", jobs.StateRunning),
 			sql.Named("free", running < maxRunning)).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -596,7 +605,8 @@ func truncateRunes(s string, n int) string {
 }
 
 // QueueState explains why a queued job has not started yet, following the
-// rules of ClaimNextJob: the oldest queued job whose stack has no running
+// rules of ClaimNextJob (the running-job rule is the shared
+// queueRunningBlock): the oldest queued job whose stack has no running
 // job starts next, as long as fewer than the limit are running; host jobs
 // run alone.
 type QueueState struct {
@@ -621,11 +631,11 @@ func (s *Store) QueueState(ctx context.Context, j Job) (QueueState, error) {
 		return qs, fmt.Errorf("queue state of job %s: %w", j.ID, err)
 	}
 	blocking, err := s.queryJobs(ctx, `SELECT `+jobColumns+jobFrom+
-		`WHERE j.id <> :id AND (
-		   (j.state = :running AND (:stack IS NULL OR j.stack_id = :stack OR j.stack_id IS NULL))
-		   OR (j.state = :queued AND j.id < :id AND (j.stack_id IS :stack OR j.stack_id IS NULL)))
+		`JOIN jobs w ON w.id = :id
+		 WHERE j.id <> w.id AND (`+queueRunningBlock+`
+		   OR (j.state = :queued AND j.id < w.id AND (j.stack_id IS w.stack_id OR j.stack_id IS NULL)))
 		 ORDER BY (j.state = :running) DESC, j.id LIMIT 1`,
-		sql.Named("id", j.ID), sql.Named("stack", nullID(j.StackID)),
+		sql.Named("id", j.ID),
 		sql.Named("running", jobs.StateRunning), sql.Named("queued", jobs.StateQueued))
 	if err != nil {
 		return qs, fmt.Errorf("queue state of job %s: %w", j.ID, err)
