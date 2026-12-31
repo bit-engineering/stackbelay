@@ -6,8 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -160,24 +158,7 @@ func (Engine) Copy(ctx context.Context, stackDir string) error {
 		}
 	}()
 
-	walkErr := filepath.WalkDir(stackDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if d.IsDir() && path == dir {
-			return filepath.SkipDir // never snapshot the snapshot
-		}
-		rel, err := filepath.Rel(stackDir, path)
-		if err != nil || rel == "." {
-			return err
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
+	walkErr := walkStack(ctx, stackDir, func(rel string, info fs.FileInfo) error {
 		dev, err := devOf(info)
 		if err != nil {
 			return err
@@ -185,6 +166,8 @@ func (Engine) Copy(ctx context.Context, stackDir string) error {
 		if dev != rootDev {
 			return fmt.Errorf("filesystem boundary at %s (nested mount): reflink copies stay on one filesystem", rel)
 		}
+		return nil
+	}, func(rel string, d fs.DirEntry, info fs.FileInfo) error {
 		dest := filepath.Join(tmp, rel)
 		mode := info.Mode() & 0o7777
 		uid, gid := ownerOf(info)
@@ -199,7 +182,7 @@ func (Engine) Copy(ctx context.Context, stackDir string) error {
 			}
 			return os.Chmod(dest, mode)
 		case d.Type()&os.ModeSymlink != 0:
-			target, err := os.Readlink(path)
+			target, err := os.Readlink(filepath.Join(stackDir, rel))
 			if err != nil {
 				return err
 			}
@@ -214,7 +197,7 @@ func (Engine) Copy(ctx context.Context, stackDir string) error {
 			if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil { //nolint:gosec // G301: parent directories stay traversable like in TarRestore
 				return err
 			}
-			src, err := os.Open(path) //nolint:gosec // G304: path comes from walking the stack directory itself
+			src, err := os.Open(filepath.Join(stackDir, rel)) //nolint:gosec // G304: path comes from walking the stack directory itself
 			if err != nil {
 				return err
 			}
@@ -266,18 +249,9 @@ func (Engine) Copy(ctx context.Context, stackDir string) error {
 // than the stack directory (nested mounts) are never touched — they were
 // never part of the snapshot.
 func (Engine) Restore(ctx context.Context, stackDir string, exclude []string) error {
-	for _, rel := range exclude {
-		if rel == "" || rel == "." || !filepath.IsLocal(rel) || filepath.Clean(rel) != rel {
-			return fmt.Errorf("invalid exclude path %q", rel)
-		}
-	}
-	excluded := func(rel string) bool {
-		for _, e := range exclude {
-			if rel == e || strings.HasPrefix(rel, e+string(os.PathSeparator)) {
-				return true
-			}
-		}
-		return false
+	excluded, err := newExcluder(exclude)
+	if err != nil {
+		return err
 	}
 	rootInfo, err := os.Stat(stackDir)
 	if err != nil {
@@ -291,7 +265,6 @@ func (Engine) Restore(ctx context.Context, stackDir string, exclude []string) er
 	if _, err := statDir(src, "reflink snapshot"); err != nil {
 		return err
 	}
-	dir := Dir(stackDir)
 	seen := map[string]bool{}
 
 	// First pass: copy every snapshot entry back over the stack directory.
@@ -312,10 +285,7 @@ func (Engine) Restore(ctx context.Context, stackDir string, exclude []string) er
 			}
 			return nil
 		}
-		seen[rel] = true
-		for parent := filepath.Dir(rel); parent != "."; parent = filepath.Dir(parent) {
-			seen[parent] = true
-		}
+		markSeen(seen, rel)
 		info, err := d.Info()
 		if err != nil {
 			return err
@@ -399,56 +369,11 @@ func (Engine) Restore(ctx context.Context, stackDir string, exclude []string) er
 	// Second pass: remove what is not in the snapshot (deepest directories
 	// last). The snapshot directory itself and other filesystems are
 	// skipped.
-	var extraDirs []string
-	walkErr = filepath.WalkDir(stackDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if path == dir {
-			return filepath.SkipDir
-		}
-		rel, err := filepath.Rel(stackDir, path)
-		if err != nil || rel == "." {
-			return err
-		}
-		if excluded(rel) {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		if dev, derr := devOf(info); derr == nil && dev != rootDev {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil // never touch other filesystems (nested mounts)
-		}
-		if seen[rel] {
-			return nil
-		}
-		if d.IsDir() {
-			extraDirs = append(extraDirs, path)
-			return nil
-		}
-		return os.Remove(path) //nolint:gosec // G122: path comes from walking the stack directory itself
-	})
-	if walkErr != nil {
-		return fmt.Errorf("removing entries not in the snapshot: %w", walkErr)
+	foreign := func(info fs.FileInfo) bool {
+		dev, derr := devOf(info)
+		return derr == nil && dev != rootDev
 	}
-	slices.SortFunc(extraDirs, func(a, b string) int { return len(b) - len(a) })
-	for _, d := range extraDirs {
-		if err := os.Remove(d); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("removing directory not in the snapshot: %w", err)
-		}
-	}
-	return nil
+	return removeExtras(ctx, stackDir, excluded, seen, foreign)
 }
 
 // Retained returns the path of a retained recovery point inside the

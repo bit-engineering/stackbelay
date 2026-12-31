@@ -19,7 +19,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 
@@ -115,24 +114,7 @@ func Tar(ctx context.Context, stackDir string) error {
 	}
 	tw := tar.NewWriter(zw)
 
-	walkErr := filepath.WalkDir(stackDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if d.IsDir() && path == dir {
-			return filepath.SkipDir // never snapshot the snapshot
-		}
-		rel, err := filepath.Rel(stackDir, path)
-		if err != nil || rel == "." {
-			return err
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
+	walkErr := walkStack(ctx, stackDir, nil, func(rel string, d fs.DirEntry, info fs.FileInfo) error {
 		uid, gid := ownerOf(info)
 		hdr := &tar.Header{Name: filepath.ToSlash(rel), Mode: int64(info.Mode()) & 0o7777, ModTime: info.ModTime(),
 			Uid: uid, Gid: gid}
@@ -142,7 +124,7 @@ func Tar(ctx context.Context, stackDir string) error {
 			hdr.Name += "/"
 			return tw.WriteHeader(hdr)
 		case d.Type()&os.ModeSymlink != 0:
-			target, err := os.Readlink(path)
+			target, err := os.Readlink(filepath.Join(stackDir, rel))
 			if err != nil {
 				return err
 			}
@@ -155,7 +137,7 @@ func Tar(ctx context.Context, stackDir string) error {
 			if err := tw.WriteHeader(hdr); err != nil {
 				return err
 			}
-			f, err := os.Open(path) //nolint:gosec // G304: path comes from walking the stack directory itself
+			f, err := os.Open(filepath.Join(stackDir, rel)) //nolint:gosec // G304: path comes from walking the stack directory itself
 			if err != nil {
 				return err
 			}
@@ -203,18 +185,9 @@ func Tar(ctx context.Context, stackDir string) error {
 // carry-over directory of a rollback, mirroring the restic restore's
 // exclude list.
 func TarRestore(ctx context.Context, stackDir string, exclude []string) error {
-	for _, rel := range exclude {
-		if rel == "" || rel == "." || !filepath.IsLocal(rel) || filepath.Clean(rel) != rel {
-			return fmt.Errorf("invalid exclude path %q", rel)
-		}
-	}
-	excluded := func(rel string) bool {
-		for _, e := range exclude {
-			if rel == e || strings.HasPrefix(rel, e+string(os.PathSeparator)) {
-				return true
-			}
-		}
-		return false
+	excluded, err := newExcluder(exclude)
+	if err != nil {
+		return err
 	}
 	f, err := os.Open(filepath.Join(Dir(stackDir), TarFile))
 	if err != nil {
@@ -228,7 +201,6 @@ func TarRestore(ctx context.Context, stackDir string, exclude []string) error {
 	defer zr.Close()
 	tr := tar.NewReader(zr)
 	seen := map[string]bool{}
-	dir := Dir(stackDir)
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -248,10 +220,7 @@ func TarRestore(ctx context.Context, stackDir string, exclude []string) error {
 		if excluded(name) {
 			continue // tr.Next discards the entry's data
 		}
-		seen[name] = true
-		for parent := filepath.Dir(name); parent != "."; parent = filepath.Dir(parent) {
-			seen[parent] = true
-		}
+		markSeen(seen, name)
 		target := filepath.Join(stackDir, name)
 		// Mask in int64 before the conversion: the mode is bounded to 12
 		// bits, so the int64 -> uint32 conversion cannot overflow.
@@ -306,49 +275,9 @@ func TarRestore(ctx context.Context, stackDir string, exclude []string) error {
 		}
 	}
 
-	// Second pass: remove what is not in the snapshot (deepest directories
-	// last), so the stack directory matches the snapshot again. The
-	// snapshot directory itself is skipped.
-	var extraDirs []string
-	walkErr := filepath.WalkDir(stackDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if path == dir {
-			return filepath.SkipDir
-		}
-		rel, err := filepath.Rel(stackDir, path)
-		if err != nil || rel == "." {
-			return err
-		}
-		if excluded(rel) {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if seen[rel] {
-			return nil
-		}
-		if d.IsDir() {
-			extraDirs = append(extraDirs, path)
-			return nil
-		}
-		return os.Remove(path) //nolint:gosec // G122: path comes from walking the stack directory itself
-	})
-	if walkErr != nil {
-		return fmt.Errorf("removing entries not in the snapshot: %w", walkErr)
-	}
-	slices.SortFunc(extraDirs, func(a, b string) int { return len(b) - len(a) })
-	for _, d := range extraDirs {
-		if err := os.Remove(d); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("removing directory not in the snapshot: %w", err)
-		}
-	}
-	return nil
+	// Second pass: remove what is not in the snapshot, so the stack
+	// directory matches the snapshot again.
+	return removeExtras(ctx, stackDir, excluded, seen, nil)
 }
 
 // Cleanup removes the snapshot directory (after success or revert, issue #76).
