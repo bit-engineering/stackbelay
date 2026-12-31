@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
@@ -182,7 +181,7 @@ func (c *CLI) RunContainer(ctx context.Context, spec ContainerSpec) (string, err
 		}
 		env = append(env, k+"="+v)
 	}
-	cmd := exec.CommandContext(ctx, c.binary(), args...)
+	cmd := c.command(ctx, args...)
 	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

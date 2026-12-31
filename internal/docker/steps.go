@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os/exec"
 	"strings"
 
 	"github.com/bit-engineering/stackbelay/internal/strutil"
@@ -37,7 +36,7 @@ func (c *CLI) composeSteps(ctx context.Context, dir string, args ...string) erro
 	}
 	full := append([]string{"compose", "--project-directory", dir, "--progress", "json"}, args...)
 	name := "docker compose " + strings.Join(args[:min(len(args), 3)], " ")
-	cmd := exec.CommandContext(ctx, c.binary(), full...)
+	cmd := c.command(ctx, full...)
 	cmd.Dir = dir
 	cmd.Stdout = io.Discard
 	stderr, err := cmd.StderrPipe()

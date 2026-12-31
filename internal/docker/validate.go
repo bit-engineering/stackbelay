@@ -68,7 +68,7 @@ func (c *CLI) ValidateCompose(ctx context.Context, dir, name string, content, en
 	}
 	args = append(args, "--file", file, "config", "--quiet")
 
-	cmd := exec.CommandContext(ctx, c.binary(), args...)
+	cmd := c.command(ctx, args...)
 	cmd.Dir = dir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -148,7 +147,7 @@ func (t *pullTracker) status(now time.Time) PullStatus {
 func (c *CLI) pullWithProgress(ctx context.Context, dir string, services []string) error {
 	args := append([]string{"compose", "--project-directory", dir, "--progress", "json",
 		"pull", "--ignore-buildable", "--"}, services...)
-	cmd := exec.CommandContext(ctx, c.binary(), args...)
+	cmd := c.command(ctx, args...)
 	cmd.Dir = dir
 	stderr, err := cmd.StderrPipe()
 	if err != nil {

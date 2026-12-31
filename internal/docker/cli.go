@@ -55,10 +55,10 @@ func (c *CLI) pollInterval() time.Duration {
 	return c.PollInterval
 }
 
-// Compile-time check that *CLI satisfies Client (like an explicit
-// "class CLI : IClient" in C#; Go interfaces are otherwise implicit).
+// Compile-time check that *CLI satisfies Client.
 var _ Client = (*CLI)(nil)
 
+// binary returns the docker executable.
 func (c *CLI) binary() string {
 	if c.Binary == "" {
 		return "docker"
@@ -66,10 +66,25 @@ func (c *CLI) binary() string {
 	return c.Binary
 }
 
+// waitDelay bounds the wait for a command's I/O pipes after its context
+// ends: the direct child is killed, but a surviving grandchild (the
+// compose plugin) can hold a pipe open, and a reader goroutine must not
+// leak past the request. The process itself is already dead at that
+// point — only the pipe EOF is awaited — so a short bound suffices.
+// Mirrors the restic CLI's WaitDelay.
+const waitDelay = 10 * time.Second
+
+// command builds the docker command with the wait bound (see waitDelay).
+func (c *CLI) command(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, c.binary(), args...)
+	cmd.WaitDelay = waitDelay
+	return cmd
+}
+
 // run executes docker with args in dir and returns stdout. On failure the
 // error contains (a bounded part of) stderr.
 func (c *CLI) run(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, c.binary(), args...)
+	cmd := c.command(ctx, args...)
 	cmd.Dir = dir
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

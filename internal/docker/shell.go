@@ -131,7 +131,7 @@ func (c *CLI) StartShell(ctx context.Context, containerID string, cols, rows uin
 	}
 
 	ctx, cancel := context.WithCancel(ctx)
-	cmd := exec.CommandContext(ctx, c.binary(), "exec", "--interactive", "--tty",
+	cmd := c.command(ctx, "exec", "--interactive", "--tty",
 		"--env", "TERM=xterm-256color", containerID, shell)
 	f, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: cols, Rows: rows})
 	if err != nil {

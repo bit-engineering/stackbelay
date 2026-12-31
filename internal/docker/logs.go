@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -71,7 +70,7 @@ func (c *CLI) FollowLogs(ctx context.Context, dir string, tailLines int, since t
 	// "finally" block.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, c.binary(), args...)
+	cmd := c.command(ctx, args...)
 	cmd.Dir = dir
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
