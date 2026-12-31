@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,5 +112,50 @@ func TestDatabaseFileIsPrivate(t *testing.T) {
 		if fi.Mode().Perm() != 0o600 {
 			t.Errorf("%s has mode %v, want 0600", filepath.Base(p), fi.Mode().Perm())
 		}
+	}
+}
+
+// The constraint classifiers use the driver's typed extended codes, not
+// error-string matching.
+func TestConstraintClassification(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	insertUser := `INSERT INTO users (id, username, password_hash, created_at) VALUES (?, ?, 'h', '2026-01-01T00:00:00Z')`
+
+	// UNIQUE: duplicate username.
+	if _, err := s.db.ExecContext(ctx, insertUser, nil, "u1"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.db.ExecContext(ctx, insertUser, nil, "u1")
+	if !isUniqueViolation(err) {
+		t.Errorf("UNIQUE violation not detected: %v", err)
+	}
+	if isForeignKeyError(err) {
+		t.Errorf("UNIQUE violation misclassified as FK: %v", err)
+	}
+
+	// PRIMARY KEY: duplicate explicit id. SQLite prints "UNIQUE constraint
+	// failed" for this too — the old string match could not tell the two
+	// apart, the typed codes can.
+	if _, err := s.db.ExecContext(ctx, insertUser, 100, "u2"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.db.ExecContext(ctx, insertUser, 100, "u3")
+	if !isUniqueViolation(err) {
+		t.Errorf("PRIMARY KEY violation not detected: %v", err)
+	}
+
+	// FOREIGN KEY: a session for a nonexistent user.
+	_, err = s.db.ExecContext(ctx, `INSERT INTO sessions (id, user_id, csrf_token, expires_at) VALUES ('x', 999, 'c', '2026-01-01T00:00:00Z')`)
+	if !isForeignKeyError(err) {
+		t.Errorf("FK violation not detected: %v", err)
+	}
+	if isUniqueViolation(err) {
+		t.Errorf("FK violation misclassified as UNIQUE: %v", err)
+	}
+
+	// A non-constraint error is neither.
+	if isUniqueViolation(errors.New("boom")) || isForeignKeyError(errors.New("boom")) {
+		t.Error("plain error classified as constraint violation")
 	}
 }

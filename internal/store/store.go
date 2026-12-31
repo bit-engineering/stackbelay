@@ -18,10 +18,9 @@ import (
 
 	"github.com/bit-engineering/stackbelay/internal/secrets"
 
-	// Registers the pure-Go "sqlite" driver with database/sql. A blank
-	// import runs only the package's registration, similar to referencing an
-	// ADO.NET provider without using its types directly.
-	_ "modernc.org/sqlite"
+	// Registers the pure-Go "sqlite" driver with database/sql (init) and
+	// gives access to its typed *Error for constraint classification.
+	sqlite "modernc.org/sqlite"
 )
 
 //go:embed migrations/*.sql
@@ -197,8 +196,34 @@ func parseTime(s string) (time.Time, error) {
 	return t, nil
 }
 
+// SQLite extended result codes for constraint violations (sqlite3.h), as
+// reported by the driver's *Error.Code(). The string matching these
+// replace could not distinguish a UNIQUE from a PRIMARY KEY violation
+// (both print "UNIQUE constraint failed").
+const (
+	sqliteConstraintForeignKey = 787  // SQLITE_CONSTRAINT_FOREIGNKEY
+	sqliteConstraintPrimaryKey = 1555 // SQLITE_CONSTRAINT_PRIMARYKEY
+	sqliteConstraintUnique     = 2067 // SQLITE_CONSTRAINT_UNIQUE
+)
+
+// isConstraint reports whether err is a SQLite constraint violation with
+// one of the given extended codes (errors.As finds the driver's *Error
+// anywhere in the wrapped chain).
+func isConstraint(err error, codes ...int) bool {
+	var sqlErr *sqlite.Error
+	if !errors.As(err, &sqlErr) {
+		return false
+	}
+	for _, code := range codes {
+		if sqlErr.Code() == code {
+			return true
+		}
+	}
+	return false
+}
+
 // isForeignKeyError reports whether err is a violated foreign key, i.e. a
 // referenced row (user, stack) does not exist.
 func isForeignKeyError(err error) bool {
-	return strings.Contains(err.Error(), "FOREIGN KEY constraint failed")
+	return isConstraint(err, sqliteConstraintForeignKey)
 }

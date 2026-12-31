@@ -154,9 +154,11 @@ func ValidateRepository(location, password string, env map[string]string) error 
 	return nil
 }
 
-// isUniqueViolation reports whether err is a violated UNIQUE constraint.
+// isUniqueViolation reports whether err is a violated UNIQUE or PRIMARY
+// KEY constraint (both printed "UNIQUE constraint failed", so the old
+// string match covered both).
 func isUniqueViolation(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
+	return isConstraint(err, sqliteConstraintUnique, sqliteConstraintPrimaryKey)
 }
 
 // CreateRepository adds a repository and returns its id. A name that is

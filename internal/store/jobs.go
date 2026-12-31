@@ -264,7 +264,7 @@ func (s *Store) ImportJob(ctx context.Context, j Job, requesterName string) erro
 		return addNotifyEvent(ctx, tx, j.ID, j.FinishedAt)
 	})
 	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+		if isUniqueViolation(err) {
 			return fmt.Errorf("importing job %s: %w", j.ID, ErrConflict)
 		}
 		return fmt.Errorf("importing job %s: %w", j.ID, err)
