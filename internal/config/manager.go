@@ -141,14 +141,7 @@ func LoadManager(getenv func(string) string, readFile func(string) ([]byte, erro
 	if c.ListenAddr == "" {
 		c.ListenAddr = ":8080"
 	}
-	if v := getenv("STACKBELAY_SESSION_TTL"); v != "" {
-		d, err := time.ParseDuration(v)
-		if err != nil || d < time.Minute {
-			errs = append(errs, fmt.Errorf("STACKBELAY_SESSION_TTL: invalid duration %q (minimum 1m)", v))
-		} else {
-			c.SessionTTL = d
-		}
-	}
+	c.SessionTTL, errs = minuteDuration(getenv, "STACKBELAY_SESSION_TTL", c.SessionTTL, "12h", errs)
 	c.MaxJobs, errs = smallCount(getenv, "STACKBELAY_MAX_JOBS", c.MaxJobs, errs)
 	c.MaxDowntimes, errs = smallCount(getenv, "STACKBELAY_MAX_DOWNTIMES", c.MaxDowntimes, errs)
 	if v := getenv("STACKBELAY_CLEANUP_IMAGE_MIN_AGE"); v != "" {
@@ -191,27 +184,9 @@ func LoadManager(getenv func(string) string, readFile func(string) ([]byte, erro
 			c.HeartbeatURL = v
 		}
 	}
-	if v := getenv("STACKBELAY_ENABLE_SHELL"); v != "" {
-		b, err := strconv.ParseBool(v)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("STACKBELAY_ENABLE_SHELL: %w", err))
-		}
-		c.EnableShell = b
-	}
-	if v := getenv("STACKBELAY_ALLOW_INSECURE_HTTP"); v != "" {
-		b, err := strconv.ParseBool(v)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("STACKBELAY_ALLOW_INSECURE_HTTP: %w", err))
-		}
-		c.AllowInsecureHTTP = b
-	}
-	if v := getenv("STACKBELAY_ALLOW_NO_BACKUP"); v != "" {
-		b, err := strconv.ParseBool(v)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("STACKBELAY_ALLOW_NO_BACKUP: %w", err))
-		}
-		c.AllowNoBackup = b
-	}
+	c.EnableShell, errs = boolEnv(getenv, "STACKBELAY_ENABLE_SHELL", errs)
+	c.AllowInsecureHTTP, errs = boolEnv(getenv, "STACKBELAY_ALLOW_INSECURE_HTTP", errs)
+	c.AllowNoBackup, errs = boolEnv(getenv, "STACKBELAY_ALLOW_NO_BACKUP", errs)
 	if v := getenv("STACKBELAY_PROXY_TRUSTED_IPS"); v != "" {
 		c.ProxyTrustedIPs, errs = parseTrustedIPs(v, errs)
 	}

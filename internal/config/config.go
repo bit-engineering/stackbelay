@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -138,6 +139,20 @@ func minuteDuration(getenv func(string) string, name string, def time.Duration, 
 		return def, append(errs, fmt.Errorf("%s: invalid duration %q (minimum 1m, e.g. %s)", name, v, example))
 	}
 	return d, errs
+}
+
+// boolEnv reads a boolean variable; unset means false. A parse error is
+// collected in errs and reads as false.
+func boolEnv(getenv func(string) string, name string, errs []error) (bool, []error) {
+	v := getenv(name)
+	if v == "" {
+		return false, errs
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, append(errs, fmt.Errorf("%s: %w", name, err))
+	}
+	return b, errs
 }
 
 // absPath reads an absolute path variable. def is used if the variable is
