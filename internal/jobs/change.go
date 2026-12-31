@@ -213,6 +213,41 @@ func logWonMethod(log *slog.Logger, stack stacks.Stack, tried int, method rollba
 	}
 }
 
+// changeVerdict is the outcome of judgeChange.
+type changeVerdict struct {
+	accepted bool  // no new problem: the change stays
+	failure  error // the failure to roll back with, wrapped with the new problems
+}
+
+// judgeChange decides by state delta (issue #70) whether a settled
+// change is accepted or must be rolled back: the change rolls back iff
+// a problem appears that was not there at job start. It is pure — the
+// caller reads the stack state and passes the problem sets. A failed
+// health wait whose stack shows no new problem is accepted (the wait's
+// verdict alone no longer decides); a change without a failure but
+// with new problems fails with CodeNewProblems.
+func judgeChange(before, after map[problem]bool, failure error) changeVerdict {
+	fresh := newProblems(before, after)
+	if len(fresh) == 0 {
+		return changeVerdict{accepted: true}
+	}
+	if failure == nil {
+		failure = coded(CodeNewProblems, fmt.Errorf("new problems after the change: %s", formatProblems(fresh)))
+	} else {
+		failure = fmt.Errorf("%w (new problems: %s)", failure, formatProblems(fresh))
+	}
+	return changeVerdict{failure: failure}
+}
+
+// healthTimedOut reports whether failure is a health wait that ended by
+// its deadline. The timeout is decided by the wait's context, not by
+// the error: a "compose ps" killed at the deadline reports only
+// "signal: killed", which wraps no context error.
+func healthTimedOut(failure error) bool {
+	var hwe *healthWaitError
+	return errors.As(failure, &hwe) && hwe.timedOut
+}
+
 // runChange runs c on stack: resolve the method chain -> metadata.txt ->
 // prepare -> pre-stop snapshot -> stop -> final snapshot -> apply -> up ->
 // wait until running/healthy. Snapshots are only taken with the restic or
@@ -419,6 +454,11 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 		}
 		healthWait, failure = p.upAndVerify(ctx, log, stack.Dir, start, verify)
 	}
+	accept := func() (ChangeResult, error) {
+		res.ImagesChanged, res.ReplacedImages = p.imagesChanged(ctx, log, stack.Dir, services)
+		log.Info(c.name+" done", "images_changed", res.ImagesChanged, "replaced_images", res.ReplacedImages)
+		return res, nil
+	}
 	if failure == nil || healthWait {
 		// Issue #70: rollback by state delta — the health wait's verdict
 		// alone no longer decides. Capture the stack's problem set after
@@ -434,23 +474,12 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 			// verdict (today's behavior).
 			log.Warn("reading the stack state after the change; the state delta is not checked", "error", aerr)
 			if failure == nil {
-				res.ImagesChanged, res.ReplacedImages = p.imagesChanged(ctx, log, stack.Dir, services)
-				log.Info(c.name+" done", "images_changed", res.ImagesChanged, "replaced_images", res.ReplacedImages)
-				return res, nil
+				return accept()
 			}
 		} else {
-			// The timeout is decided by the health wait's context, not
-			// by the error: a "compose ps" killed at the deadline
-			// reports only "signal: killed", which wraps no context
-			// error.
-			timedOut := false
-			var hwe *healthWaitError
-			if errors.As(failure, &hwe) {
-				timedOut = hwe.timedOut
-			}
-			afterProblems := afterProblemSet(after, verify, timedOut)
-			fresh := newProblems(beforeProblems, afterProblems)
-			if len(fresh) == 0 {
+			afterProblems := afterProblemSet(after, verify, healthTimedOut(failure))
+			v := judgeChange(beforeProblems, afterProblems, failure)
+			if v.accepted {
 				// No new problem: accept the change. With pre-existing
 				// problems kept, the job log says so (accept ≠ hide) — at
 				// info level: a pre-existing condition is not a new alarm
@@ -464,15 +493,9 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 				if failure != nil {
 					log.Warn("the health wait reported: "+failure.Error(), "stack", stack.Name)
 				}
-				res.ImagesChanged, res.ReplacedImages = p.imagesChanged(ctx, log, stack.Dir, services)
-				log.Info(c.name+" done", "images_changed", res.ImagesChanged, "replaced_images", res.ReplacedImages)
-				return res, nil
+				return accept()
 			}
-			if failure == nil {
-				failure = coded(CodeNewProblems, fmt.Errorf("new problems after the change: %s", formatProblems(fresh)))
-			} else {
-				failure = fmt.Errorf("%w (new problems: %s)", failure, formatProblems(fresh))
-			}
+			failure = v.failure
 		}
 	}
 	log.Error(c.name+" failed", "error", failure)

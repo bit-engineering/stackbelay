@@ -189,3 +189,74 @@ func TestChangeStateDelta(t *testing.T) {
 		})
 	}
 }
+
+// judgeChange: the pure state-delta decision of runChange (issue #70,
+// extracted for #100).
+func TestJudgeChange(t *testing.T) {
+	clean := map[problem]bool{}
+	degraded := map[problem]bool{{"db", kindUnhealthy}: true}
+	newProblem := map[problem]bool{{"db", kindUnhealthy}: true, {"web", kindExited}: true}
+	healthWait := &healthWaitError{err: errors.New("stack is not healthy"), timedOut: true}
+
+	t.Run("no new problem accepts", func(t *testing.T) {
+		v := judgeChange(clean, clean, nil)
+		if !v.accepted {
+			t.Fatalf("not accepted: %+v", v)
+		}
+	})
+	t.Run("pre-existing problem kept accepts", func(t *testing.T) {
+		v := judgeChange(degraded, degraded, nil)
+		if !v.accepted {
+			t.Fatalf("not accepted: %+v", v)
+		}
+	})
+	t.Run("failed health wait without new problem accepts", func(t *testing.T) {
+		v := judgeChange(clean, clean, healthWait)
+		if !v.accepted {
+			t.Fatalf("not accepted: %+v", v)
+		}
+	})
+	t.Run("new problem without failure fails with CodeNewProblems", func(t *testing.T) {
+		v := judgeChange(clean, newProblem, nil)
+		if v.accepted {
+			t.Fatalf("accepted: %+v", v)
+		}
+		if CodeOf(v.failure) != CodeNewProblems {
+			t.Errorf("code = %q, want %q", CodeOf(v.failure), CodeNewProblems)
+		}
+		want := "new problems after the change: db (unhealthy), web (exited)"
+		if v.failure.Error() != want {
+			t.Errorf("failure = %q, want %q", v.failure.Error(), want)
+		}
+	})
+	t.Run("new problem wraps the existing failure", func(t *testing.T) {
+		v := judgeChange(degraded, newProblem, healthWait)
+		if v.accepted {
+			t.Fatalf("accepted: %+v", v)
+		}
+		if !errors.Is(v.failure, healthWait) {
+			t.Errorf("original failure not preserved: %v", v.failure)
+		}
+		want := "stack is not healthy (new problems: web (exited))"
+		if v.failure.Error() != want {
+			t.Errorf("failure = %q, want %q", v.failure.Error(), want)
+		}
+	})
+}
+
+// healthTimedOut reads the timeout from the typed health-wait error,
+// not from the error text.
+func TestHealthTimedOut(t *testing.T) {
+	if healthTimedOut(nil) {
+		t.Error("nil failure reported as timed out")
+	}
+	if healthTimedOut(errors.New("signal: killed")) {
+		t.Error("plain error reported as timed out")
+	}
+	if !healthTimedOut(&healthWaitError{err: errors.New("stack is not healthy"), timedOut: true}) {
+		t.Error("timed-out health wait not detected")
+	}
+	if healthTimedOut(&healthWaitError{err: errors.New("stack is not healthy")}) {
+		t.Error("health wait without timeout reported as timed out")
+	}
+}
