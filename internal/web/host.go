@@ -224,7 +224,7 @@ func (s *Server) setHostScheduleEnabled(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	enabled := r.PostFormValue("enabled") == "true"
-	if !s.hostScheduleChanged(w, r, id, s.Store.SetScheduleEnabled(r.Context(), 0, id, enabled)) {
+	if !s.scheduleChanged(w, r, fmt.Sprintf("updating host schedule %d", id), s.Store.SetScheduleEnabled(r.Context(), 0, id, enabled)) {
 		return
 	}
 	action := "schedule.disable"
@@ -243,7 +243,7 @@ func (s *Server) deleteHostSchedule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !s.hostScheduleChanged(w, r, id, s.Store.DeleteSchedule(r.Context(), 0, id)) {
+	if !s.scheduleChanged(w, r, fmt.Sprintf("updating host schedule %d", id), s.Store.DeleteSchedule(r.Context(), 0, id)) {
 		return
 	}
 	s.audit(r, store.AuditEntry{UserID: authFrom(r.Context()).User.ID, Action: "schedule.delete",
@@ -259,19 +259,4 @@ func (s *Server) hostScheduleID(w http.ResponseWriter, r *http.Request) (int64, 
 		return 0, false
 	}
 	return id, true
-}
-
-// hostScheduleChanged handles the error of a host schedule update; the
-// store only changes host schedules here, so ErrNotFound also covers ids
-// of stack schedules.
-func (s *Server) hostScheduleChanged(w http.ResponseWriter, r *http.Request, id int64, err error) bool {
-	if errors.Is(err, store.ErrNotFound) {
-		s.renderError(w, r, http.StatusNotFound, "Schedule not found.")
-		return false
-	}
-	if err != nil {
-		s.internalError(w, r, fmt.Sprintf("updating host schedule %d", id), err)
-		return false
-	}
-	return true
 }

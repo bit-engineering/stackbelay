@@ -135,7 +135,7 @@ func (s *Server) setScheduleEnabled(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	enabled := r.PostFormValue("enabled") == "true"
-	if !s.scheduleChanged(w, r, st, id, s.Store.SetScheduleEnabled(r.Context(), st.ID, id, enabled)) {
+	if !s.scheduleChanged(w, r, fmt.Sprintf("updating schedule %d of stack %s", id, st.Name), s.Store.SetScheduleEnabled(r.Context(), st.ID, id, enabled)) {
 		return
 	}
 	action := "schedule.disable"
@@ -177,7 +177,7 @@ func (s *Server) deleteSchedule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !s.scheduleChanged(w, r, st, id, s.Store.DeleteSchedule(r.Context(), st.ID, id)) {
+	if !s.scheduleChanged(w, r, fmt.Sprintf("updating schedule %d of stack %s", id, st.Name), s.Store.DeleteSchedule(r.Context(), st.ID, id)) {
 		return
 	}
 	s.audit(r, store.AuditEntry{UserID: authFrom(r.Context()).User.ID, Action: "schedule.delete", StackID: st.ID,
@@ -200,16 +200,17 @@ func (s *Server) loadSchedule(w http.ResponseWriter, r *http.Request) (store.Sta
 	return st, id, true
 }
 
-// scheduleChanged handles the error of a schedule update. The store only
-// changes schedules of the given stack, so ErrNotFound also covers ids of
-// other stacks.
-func (s *Server) scheduleChanged(w http.ResponseWriter, r *http.Request, st store.Stack, id int64, err error) bool {
+// scheduleChanged handles the error of a schedule update (host or stack
+// schedule). The store only changes schedules of the addressed scope, so
+// ErrNotFound also covers ids outside it (other stacks, stack schedules
+// on the host). what names the update for the internal-error log.
+func (s *Server) scheduleChanged(w http.ResponseWriter, r *http.Request, what string, err error) bool {
 	if errors.Is(err, store.ErrNotFound) {
 		s.renderError(w, r, http.StatusNotFound, "Schedule not found.")
 		return false
 	}
 	if err != nil {
-		s.internalError(w, r, fmt.Sprintf("updating schedule %d of stack %s", id, st.Name), err)
+		s.internalError(w, r, what, err)
 		return false
 	}
 	return true
