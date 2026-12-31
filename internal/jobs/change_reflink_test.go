@@ -163,7 +163,7 @@ func TestChangeReflinkSnapshotFallbackDowntimeTimeout(t *testing.T) {
 // rollback.
 func TestChangeReflinkRollback(t *testing.T) {
 	e := newEnv(t)
-	e.docker.failOn["WaitHealthy"] = errBoom
+	e.docker.failWaitHealthy = errBoom
 
 	// Issue #70: a new problem after the up (app unhealthy, fine
 	// before) — the state delta rolls the change back.

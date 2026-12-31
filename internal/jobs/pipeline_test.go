@@ -44,7 +44,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	c := &calls{}
-	d := &fakeDocker{calls: c, failOn: map[string]error{}, services: []docker.ServiceState{
+	d := &fakeDocker{calls: c, services: []docker.ServiceState{
 		{Name: "app", State: "running", ImageRef: "nextcloud:29", ContainerID: "9f8e9f8e9f8e",
 			ImageID: testImageID, RepoDigests: []string{"other@sha256:" + strings.Repeat("0", 64), testDigest}},
 		{Name: "db", State: "running", ImageRef: "postgres:16", ContainerID: "db0db0db0db0"},
@@ -54,7 +54,7 @@ func newEnv(t *testing.T) *env {
 		// After the pull, app has a new image: an update goes all the way.
 		images: map[string]docker.ConfiguredImage{"app": {Ref: "nextcloud:29", ID: "sha256:new"}, "db": {Ref: "postgres:16"}},
 	}
-	r := &fakeRestic{calls: c, failOn: map[string]error{}}
+	r := &fakeRestic{calls: c}
 	ref := &fakeReflink{calls: c}
 	return &env{
 		calls:   c,
@@ -101,40 +101,40 @@ func TestBackup(t *testing.T) {
 		},
 		{
 			name:      "pre-stop snapshot fails: continue without parent",
-			setup:     func(e *env) { e.restic.failOn["Backup:pre-stop"] = errBoom },
+			setup:     func(e *env) { e.restic.failBackupPreStop = errBoom },
 			wantCalls: []string{check, services, prestop, stop, "restic.Backup tag=final parent= host=host-a", start, healthy},
 			wantRes:   BackupResult{Snapshot: "snap-final"},
 		},
 		{
 			name:      "final snapshot fails after stop: stack still restarts",
-			setup:     func(e *env) { e.restic.failOn["Backup:final"] = errBoom },
+			setup:     func(e *env) { e.restic.failBackupFinal = errBoom },
 			wantCalls: []string{check, services, prestop, stop, final, start, healthy},
 			wantErr:   true,
 			wantRes:   BackupResult{PreStopSnapshot: "snap-pre-stop"},
 		},
 		{
 			name:      "stop fails: stack still restarts",
-			setup:     func(e *env) { e.docker.failOn["Stop"] = errBoom },
+			setup:     func(e *env) { e.docker.failStop = errBoom },
 			wantCalls: []string{check, services, prestop, stop, start, healthy},
 			wantErr:   true,
 			wantRes:   BackupResult{PreStopSnapshot: "snap-pre-stop"},
 		},
 		{
 			name:      "start fails: job fails",
-			setup:     func(e *env) { e.docker.failOn["Start"] = errBoom },
+			setup:     func(e *env) { e.docker.failStart = errBoom },
 			wantCalls: []string{check, services, prestop, stop, final, start},
 			wantErr:   true,
 			wantRes:   BackupResult{PreStopSnapshot: "snap-pre-stop", Snapshot: "snap-final"},
 		},
 		{
 			name:      "unhealthy after start: job still succeeds",
-			setup:     func(e *env) { e.docker.failOn["WaitHealthy"] = errBoom },
+			setup:     func(e *env) { e.docker.failWaitHealthy = errBoom },
 			wantCalls: []string{check, services, prestop, stop, final, start, healthy},
 			wantRes:   BackupResult{PreStopSnapshot: "snap-pre-stop", Snapshot: "snap-final"},
 		},
 		{
 			name:      "repository unreachable: nothing is stopped",
-			setup:     func(e *env) { e.restic.failOn["CheckRepo"] = errBoom },
+			setup:     func(e *env) { e.restic.failCheckRepo = errBoom },
 			wantCalls: []string{check},
 			wantErr:   true,
 		},

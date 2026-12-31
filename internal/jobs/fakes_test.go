@@ -39,7 +39,20 @@ func (c *calls) list() []string {
 type fakeDocker struct {
 	calls    *calls
 	services []docker.ServiceState
-	failOn   map[string]error // method name -> error
+	// Typed failure fields: a typo'd map key silently disabled the
+	// intended failure and the test passed for the wrong reason.
+	failConfiguredImages error
+	failServices         error
+	failServicesAfter    error // Services from the second call on (see servicesAfter)
+	failPull             error
+	failStop             error
+	failStart            error
+	failUp               error
+	failUpAll            error
+	failDown             error
+	failEnsureImage      error
+	failImageExists      error
+	failWaitHealthy      error
 	// startCtxErr records ctx.Err() seen by Start/Up, to verify that the
 	// restart is not affected by job cancellation.
 	startCtxErr error
@@ -58,7 +71,7 @@ type fakeDocker struct {
 	// goneImages are references the "registry" no longer has: EnsureImage
 	// fails with docker's "manifest unknown" error (issue #12).
 	goneImages []string
-	// upFailures makes the next n Up calls fail with errBoom (besides failOn).
+	// upFailures makes the next n Up calls fail with errBoom (in addition to failUp).
 	upFailures int
 	// servicesAfter, if set, is returned by Services from the second call
 	// on (the services of an edited compose file).
@@ -82,21 +95,19 @@ type fakeDocker struct {
 
 func (f *fakeDocker) ConfiguredImages(ctx context.Context, dir string, services []string) (map[string]docker.ConfiguredImage, error) {
 	f.calls.add("docker.ConfiguredImages %s", strings.Join(services, ","))
-	return f.images, f.fail("ConfiguredImages")
+	return f.images, f.failConfiguredImages
 }
-
-func (f *fakeDocker) fail(m string) error { return f.failOn[m] }
 
 func (f *fakeDocker) Services(ctx context.Context, dir string) ([]docker.ServiceState, error) {
 	f.calls.add("docker.Services")
 	f.servicesCalls++
-	if err := f.failOn["ServicesAfter"]; err != nil && f.servicesCalls > 1 {
+	if err := f.failServicesAfter; err != nil && f.servicesCalls > 1 {
 		return nil, err
 	}
 	if f.servicesAfter != nil && f.servicesCalls > 1 {
-		return defined(f.servicesAfter, append(f.orphans, f.orphansAfter...)), f.fail("Services")
+		return defined(f.servicesAfter, append(f.orphans, f.orphansAfter...)), f.failServices
 	}
-	return defined(f.services, f.orphans), f.fail("Services")
+	return defined(f.services, f.orphans), f.failServices
 }
 
 // defined marks every service as in the compose file, except the orphans
@@ -112,18 +123,18 @@ func defined(list []docker.ServiceState, orphans []string) []docker.ServiceState
 
 func (f *fakeDocker) Pull(ctx context.Context, dir string, services []string) error {
 	f.calls.add("docker.Pull %s", strings.Join(services, ","))
-	return f.fail("Pull")
+	return f.failPull
 }
 
 func (f *fakeDocker) Stop(ctx context.Context, dir string) error {
 	f.calls.add("docker.Stop")
-	return f.fail("Stop")
+	return f.failStop
 }
 
 func (f *fakeDocker) Start(ctx context.Context, dir string, services []string) error {
 	f.calls.add("docker.Start %s", strings.Join(services, ","))
 	f.startCtxErr = ctx.Err()
-	return f.fail("Start")
+	return f.failStart
 }
 
 func (f *fakeDocker) Up(ctx context.Context, dir string, composeFiles, services []string) error {
@@ -145,7 +156,7 @@ func (f *fakeDocker) Up(ctx context.Context, dir string, composeFiles, services 
 		f.upFailures--
 		return errBoom
 	}
-	if err := f.fail("Up"); err != nil {
+	if err := f.failUp; err != nil {
 		return err
 	}
 	// Model the up's effect on the state (issue #70 tests read the state
@@ -174,22 +185,22 @@ func (f *fakeDocker) EnsureImage(ctx context.Context, ref string) (bool, error) 
 	if slices.Contains(f.goneImages, ref) {
 		return false, fmt.Errorf("docker pull: exit status 1: manifest for %s not found: manifest unknown: manifest unknown", ref)
 	}
-	return true, f.fail("EnsureImage")
+	return true, f.failEnsureImage
 }
 
 func (f *fakeDocker) UpAll(ctx context.Context, dir string) error {
 	f.calls.add("docker.UpAll")
-	return f.fail("UpAll")
+	return f.failUpAll
 }
 
 func (f *fakeDocker) Down(ctx context.Context, dir string) error {
 	f.calls.add("docker.Down")
-	return f.fail("Down")
+	return f.failDown
 }
 
 func (f *fakeDocker) ImageExists(ctx context.Context, ref string) (bool, error) {
 	f.calls.add("docker.ImageExists %s", ref)
-	return !slices.Contains(f.missingImages, ref), f.fail("ImageExists")
+	return !slices.Contains(f.missingImages, ref), f.failImageExists
 }
 
 func (f *fakeDocker) WaitHealthy(ctx context.Context, dir string, services []string) error {
@@ -200,7 +211,7 @@ func (f *fakeDocker) WaitHealthy(ctx context.Context, dir string, services []str
 		<-ctx.Done()
 		return err
 	}
-	return f.fail("WaitHealthy")
+	return f.failWaitHealthy
 }
 
 func (f *fakeDocker) FollowLogs(ctx context.Context, dir string, tailLines int, since time.Time, fn func(docker.LogLine) error) error {
@@ -211,9 +222,16 @@ func (f *fakeDocker) FollowLogs(ctx context.Context, dir string, tailLines int, 
 }
 
 type fakeRestic struct {
-	calls     *calls
-	failOn    map[string]error // "CheckRepo", "Backup:<tag>", "Restore", "Snapshots"
-	snapshots []restic.Snapshot
+	calls *calls
+	// Typed failure fields, like fakeDocker's.
+	failCheckRepo        error
+	failBackupPreStop    error
+	failBackupFinal      error
+	failBackupPreRestore error
+	failRestore          error
+	failSnapshots        error
+	failNode             error
+	snapshots            []restic.Snapshot
 	// files written into the restore target by Restore (name -> content).
 	restoreFiles map[string]string
 	// node is returned by Node (metadata of the stack directory).
@@ -233,7 +251,7 @@ type fakeRestic struct {
 
 func (f *fakeRestic) CheckRepo(ctx context.Context, repo restic.Repo) error {
 	f.calls.add("restic.CheckRepo")
-	return f.failOn["CheckRepo"]
+	return f.failCheckRepo
 }
 
 func (f *fakeRestic) Backup(ctx context.Context, repo restic.Repo, path string, opts restic.BackupOptions) (string, error) {
@@ -247,8 +265,17 @@ func (f *fakeRestic) Backup(ctx context.Context, repo restic.Repo, path string, 
 		f.cancelOnFinal()
 		return "", context.Canceled
 	}
-	if err := f.failOn["Backup:"+tag]; err != nil {
-		return "", err
+	var fail error
+	switch tag {
+	case TagPreStop:
+		fail = f.failBackupPreStop
+	case TagFinal:
+		fail = f.failBackupFinal
+	case TagPreRestore:
+		fail = f.failBackupPreRestore
+	}
+	if fail != nil {
+		return "", fail
 	}
 	if id, ok := f.ids[tag]; ok {
 		return id, nil
@@ -258,7 +285,7 @@ func (f *fakeRestic) Backup(ctx context.Context, repo restic.Repo, path string, 
 
 func (f *fakeRestic) Snapshots(ctx context.Context, repo restic.Repo, ids ...string) ([]restic.Snapshot, error) {
 	f.calls.add("restic.Snapshots %s", strings.Join(ids, ","))
-	return f.snapshots, f.failOn["Snapshots"]
+	return f.snapshots, f.failSnapshots
 }
 
 // Restore works like "restic restore --delete" over target: it creates
@@ -292,14 +319,14 @@ func (f *fakeRestic) Restore(ctx context.Context, repo restic.Repo, id, subpath,
 			return err
 		}
 	}
-	return f.failOn["Restore"]
+	return f.failRestore
 }
 
 func (f *fakeRestic) Node(ctx context.Context, repo restic.Repo, id, path string) (restic.Node, error) {
 	f.calls.add("restic.Node %s:%s", id, path)
 	n := f.node
 	n.Path = path
-	return n, f.failOn["Node"]
+	return n, f.failNode
 }
 
 // fakeReflink is a fake snapshot.Reflinker: the probe, copy and restore

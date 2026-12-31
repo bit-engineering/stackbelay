@@ -95,13 +95,13 @@ func TestRestoreFailureBeforeWriting(t *testing.T) {
 	}{
 		{
 			name:  "safety snapshot fails",
-			setup: func(e *env) { e.restic.failOn["Backup:pre-restore"] = errBoom },
+			setup: func(e *env) { e.restic.failBackupPreRestore = errBoom },
 			wantCalls: []string{"restic.CheckRepo", "restic.Snapshots " + snapID[:8], "docker.Services", "docker.Stop",
 				"restic.Backup tag=pre-restore parent= host=host-a", "docker.Start app,db", "docker.WaitHealthy"},
 		},
 		{
 			name:  "stop fails",
-			setup: func(e *env) { e.docker.failOn["Stop"] = errBoom },
+			setup: func(e *env) { e.docker.failStop = errBoom },
 			wantCalls: []string{"restic.CheckRepo", "restic.Snapshots " + snapID[:8], "docker.Services", "docker.Stop",
 				"docker.Start app,db", "docker.WaitHealthy"},
 		},
@@ -141,7 +141,7 @@ func TestRestorePartialFailure(t *testing.T) {
 	}{
 		{
 			name:       "restic restore fails",
-			setup:      func(e *env) { e.restic.failOn["Restore"] = errBoom },
+			setup:      func(e *env) { e.restic.failRestore = errBoom },
 			opts:       restoreOpts(),
 			wantInErr:  []string{"partly restored", "left stopped", "continue it", "safety snapshot snap-pre"},
 			lastCall:   restoreCall(),
@@ -149,7 +149,7 @@ func TestRestorePartialFailure(t *testing.T) {
 		},
 		{
 			name:       "reading directory metadata fails",
-			setup:      func(e *env) { e.restic.failOn["Node"] = errBoom },
+			setup:      func(e *env) { e.restic.failNode = errBoom },
 			opts:       restoreOpts(),
 			wantInErr:  []string{"partly restored", "safety snapshot snap-pre"},
 			lastCall:   "restic.Node " + snapID + ":/home/docker/web",
@@ -157,7 +157,7 @@ func TestRestorePartialFailure(t *testing.T) {
 		},
 		{
 			name:       "without safety snapshot (rollback)",
-			setup:      func(e *env) { e.restic.failOn["Restore"] = errBoom },
+			setup:      func(e *env) { e.restic.failRestore = errBoom },
 			opts:       RestoreOptions{SnapshotID: snapID[:8], skipSafetySnapshot: true},
 			wantInErr:  []string{"partly restored", "run the restore again to continue it"},
 			lastCall:   restoreCall(),
@@ -167,7 +167,7 @@ func TestRestorePartialFailure(t *testing.T) {
 			name: "pinned image missing",
 			setup: func(e *env) {
 				e.restic.restoreFiles[MetadataFile] = pinMetadata
-				e.docker.failOn["EnsureImage"] = errBoom
+				e.docker.failEnsureImage = errBoom
 			},
 			opts:      RestoreOptions{SnapshotID: snapID[:8], PinImages: true},
 			wantInErr: []string{"is restored, but the stack was not started"},
@@ -240,7 +240,7 @@ func TestRestoreContinuesIncompleteRestore(t *testing.T) {
 // the advice for a partial restore.
 func TestRestoreStartFails(t *testing.T) {
 	e := restoreEnv(t)
-	e.docker.failOn["Up"] = errBoom
+	e.docker.failUp = errBoom
 	_, err := e.p.Restore(context.Background(), e.stack, restoreOpts())
 	if !errors.Is(err, errBoom) || !strings.Contains(err.Error(), "starting restored stack") {
 		t.Fatalf("unexpected error %v", err)

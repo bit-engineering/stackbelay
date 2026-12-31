@@ -74,7 +74,7 @@ func TestTarChangeSuccess(t *testing.T) {
 func TestTarChangeRollback(t *testing.T) {
 	e := newEnv(t)
 	writeStackFile(t, e.stack.Dir, "old.txt", "old")
-	e.docker.failOn["WaitHealthy"] = errBoom
+	e.docker.failWaitHealthy = errBoom
 
 	// Issue #70: a new problem after the up (app unhealthy, fine
 	// before) — the state delta rolls the change back.
@@ -138,7 +138,7 @@ func TestTarChangeRetainedSnapshotRefuses(t *testing.T) {
 
 func TestTarChangeFailedRollbackRetainsSnapshot(t *testing.T) {
 	e := newEnv(t)
-	e.docker.failOn["WaitHealthy"] = errBoom
+	e.docker.failWaitHealthy = errBoom
 
 	// Issue #70: a new problem after the up (app unhealthy, fine
 	// before) — the state delta rolls the change back.

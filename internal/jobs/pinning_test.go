@@ -72,7 +72,7 @@ func TestRestorePinnedImagesFailsAfterRestore(t *testing.T) {
 	}{
 		{"pull fails", func(e *env) {
 			e.restic.restoreFiles[MetadataFile] = pinMetadata
-			e.docker.failOn["EnsureImage"] = errBoom
+			e.docker.failEnsureImage = errBoom
 		}, "getting " + testDigest, "docker.EnsureImage " + testDigest},
 		{"no metadata", func(e *env) { delete(e.restic.restoreFiles, MetadataFile) }, "has no metadata.txt", "restic.Node"},
 		{"invalid digest in metadata", func(e *env) {
@@ -217,7 +217,7 @@ func TestRestorePinnedTagFallback(t *testing.T) {
 	// Other errors (network, login) never fall back.
 	e = restoreEnv(t)
 	e.restic.restoreFiles[MetadataFile] = pinMetadata
-	e.docker.failOn["EnsureImage"] = errBoom
+	e.docker.failEnsureImage = errBoom
 	if _, err := e.p.Restore(context.Background(), e.stack, RestoreOptions{SnapshotID: snapID[:8], PinImages: true, TagFallback: true}); err == nil {
 		t.Fatal("other pull error: no failure")
 	}

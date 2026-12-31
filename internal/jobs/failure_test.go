@@ -45,7 +45,7 @@ func TestCodeOf(t *testing.T) {
 // continue-without carries its code to the status the worker writes.
 func TestChangeFailureCodeContinueWithout(t *testing.T) {
 	e := newEnv(t)
-	e.docker.failOn["WaitHealthy"] = errBoom
+	e.docker.failWaitHealthy = errBoom
 	e.docker.afterUp = append([]docker.ServiceState(nil), e.docker.services...)
 	e.docker.afterUp[0].Health = "unhealthy" // a new problem after the change
 	c := change{name: "update", methods: []rollback.Method{rollback.MethodNone}, apply: okApply}
@@ -73,7 +73,7 @@ func TestChangeFailureCodeRetainedSnapshot(t *testing.T) {
 // start carries the no-method code.
 func TestChangeFailureCodeNoMethod(t *testing.T) {
 	e := newEnv(t)
-	e.restic.failOn["CheckRepo"] = errBoom // the only entry, restic, is unavailable
+	e.restic.failCheckRepo = errBoom // the only entry, restic, is unavailable
 	c := change{name: "update", methods: []rollback.Method{rollback.MethodRestic}, apply: okApply}
 	_, err := e.p.runChange(context.Background(), e.stack, c)
 	if CodeOf(err) != CodeNoMethod {

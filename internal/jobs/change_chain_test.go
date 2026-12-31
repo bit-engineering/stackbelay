@@ -28,7 +28,7 @@ func TestChangeChainResticUnreachableFallsToTar(t *testing.T) {
 	var buf bytes.Buffer
 	e := newEnv(t)
 	e.p.Logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	e.restic.failOn["CheckRepo"] = errBoom
+	e.restic.failCheckRepo = errBoom
 	c := change{name: "update", methods: []rollback.Method{rollback.MethodRestic, rollback.MethodTar}, apply: okApply}
 	res, err := e.p.runChange(context.Background(), e.stack, c)
 	if err != nil {
@@ -60,7 +60,7 @@ func TestChangeChainResticUnreachableFallsToTar(t *testing.T) {
 // loudly — the manager put it in the chain behind the issue #77 gate.
 func TestChangeChainResticUnreachableContinuesNone(t *testing.T) {
 	e := newEnv(t)
-	e.restic.failOn["CheckRepo"] = errBoom
+	e.restic.failCheckRepo = errBoom
 	c := change{name: "update", methods: []rollback.Method{rollback.MethodRestic, rollback.MethodNone}, apply: okApply}
 	res, err := e.p.runChange(context.Background(), e.stack, c)
 	if err != nil {
@@ -92,7 +92,7 @@ func TestChangeChainNoneWinnerRuns(t *testing.T) {
 // An exhausted chain fails the job with the per-entry reasons.
 func TestChangeChainExhausted(t *testing.T) {
 	e := newEnv(t)
-	e.restic.failOn["CheckRepo"] = errBoom
+	e.restic.failCheckRepo = errBoom
 	c := change{name: "update", methods: []rollback.Method{rollback.MethodRestic}, apply: okApply}
 	_, err := e.p.runChange(context.Background(), e.stack, c)
 	if !errors.Is(err, ErrNoAvailableMethod) || !strings.Contains(err.Error(), "repository not reachable") {
@@ -128,7 +128,7 @@ func TestChangeChainNoneAfterFailureLogsLoudly(t *testing.T) {
 	var buf bytes.Buffer
 	e := newEnv(t)
 	e.p.Logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	e.restic.failOn["CheckRepo"] = errBoom
+	e.restic.failCheckRepo = errBoom
 	c := change{name: "update", methods: []rollback.Method{rollback.MethodRestic, rollback.MethodNone}, apply: okApply}
 	if _, err := e.p.runChange(context.Background(), e.stack, c); err != nil {
 		t.Fatalf("err = %v", err)
@@ -169,7 +169,7 @@ func TestChangeChainDroppedEntrySkippedQuietly(t *testing.T) {
 // dropped entries.
 func TestChangeChainExhaustedNamesDrops(t *testing.T) {
 	e := newEnv(t)
-	e.restic.failOn["CheckRepo"] = errBoom
+	e.restic.failCheckRepo = errBoom
 	c := change{name: "update", methods: []rollback.Method{rollback.MethodRestic},
 		drops: []rollback.Drop{{Method: rollback.MethodNone, Reason: "STACKBELAY_ALLOW_NO_BACKUP is not set"}},
 		apply: okApply}

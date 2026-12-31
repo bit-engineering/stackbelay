@@ -80,7 +80,7 @@ func TestImportWithoutStart(t *testing.T) {
 // must not start from zero after a timeout or a network error).
 func TestImportFailureCanBeContinued(t *testing.T) {
 	e, target := importEnv(t)
-	e.restic.failOn["Restore"] = errors.New("connection reset")
+	e.restic.failRestore = errors.New("connection reset")
 	_, err := e.p.Import(context.Background(), target, RestoreOptions{SnapshotID: snapID[:8]})
 	if err == nil || !strings.Contains(err.Error(), "run the restore again to continue it") {
 		t.Fatalf("err = %v", err)
@@ -91,7 +91,7 @@ func TestImportFailureCanBeContinued(t *testing.T) {
 		t.Fatalf("ImportTarget after an incomplete import: %v", err)
 	}
 
-	delete(e.restic.failOn, "Restore")
+	e.restic.failRestore = nil
 	if _, err := e.p.Import(context.Background(), again, RestoreOptions{SnapshotID: snapID[:8], NoStart: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestImportFailureCanBeContinued(t *testing.T) {
 // A failure before the directory exists leaves nothing behind.
 func TestImportFailureBeforeCreatingLeavesNothing(t *testing.T) {
 	e, target := importEnv(t)
-	e.restic.failOn["CheckRepo"] = errBoom
+	e.restic.failCheckRepo = errBoom
 	if _, err := e.p.Import(context.Background(), target, RestoreOptions{SnapshotID: snapID[:8]}); !errors.Is(err, errBoom) {
 		t.Fatalf("err = %v", err)
 	}

@@ -16,7 +16,7 @@ func TestStop(t *testing.T) {
 	assertCalls(t, e.calls.list(), []string{"docker.Stop"})
 
 	e = newEnv(t)
-	e.docker.failOn["Stop"] = errBoom
+	e.docker.failStop = errBoom
 	if err := e.p.Stop(context.Background(), e.stack); !errors.Is(err, errBoom) {
 		t.Fatalf("err = %v", err)
 	}
@@ -36,7 +36,7 @@ func TestStart(t *testing.T) {
 
 	// Creating the new service fails: the job fails (the others run).
 	e2 := newEnv(t)
-	e2.docker.failOn["Up"] = errBoom
+	e2.docker.failUp = errBoom
 	if err := e2.p.Start(context.Background(), e2.stack); !errors.Is(err, errBoom) || !strings.Contains(err.Error(), "creating new services") {
 		t.Fatalf("failed creation: %v", err)
 	}
@@ -51,12 +51,12 @@ func TestStart(t *testing.T) {
 
 	// Unhealthy after the start: only a warning, like after a backup.
 	e.calls.log = nil
-	e.docker.failOn["WaitHealthy"] = errBoom
+	e.docker.failWaitHealthy = errBoom
 	if err := e.p.Start(context.Background(), e.stack); err != nil {
 		t.Fatalf("unhealthy start failed the job: %v", err)
 	}
 
-	e.docker.failOn["Start"] = errBoom
+	e.docker.failStart = errBoom
 	if err := e.p.Start(context.Background(), e.stack); !errors.Is(err, errBoom) {
 		t.Fatalf("failed start: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestRestart(t *testing.T) {
 // A failing stop must still start the stack again.
 func TestRestartStartsAfterFailedStop(t *testing.T) {
 	e := newEnv(t)
-	e.docker.failOn["Stop"] = errBoom
+	e.docker.failStop = errBoom
 	err := e.p.Restart(context.Background(), e.stack)
 	if !errors.Is(err, errBoom) {
 		t.Fatalf("err = %v", err)
@@ -97,7 +97,7 @@ func TestRestartStartsAfterFailedStop(t *testing.T) {
 func TestRestartCancelledStillStarts(t *testing.T) {
 	e := newEnv(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	e.docker.failOn["Stop"] = context.Canceled
+	e.docker.failStop = context.Canceled
 	defer cancel()
 	cancelOnStop := &cancelingDocker{fakeDocker: e.docker, cancel: cancel}
 	e.p.Docker = cancelOnStop
@@ -127,7 +127,7 @@ func TestRestartWithFailures(t *testing.T) {
 
 	// The start fails: reported, the stop succeeded.
 	e = newEnv(t)
-	e.docker.failOn["Start"] = errBoom
+	e.docker.failStart = errBoom
 	if err := e.p.Restart(context.Background(), e.stack); !errors.Is(err, errBoom) || !strings.Contains(err.Error(), "starting stack") {
 		t.Fatalf("failed start: %v", err)
 	}
@@ -156,11 +156,11 @@ func TestUpAndDown(t *testing.T) {
 
 	// Unhealthy or exited services (one-shot tasks) only warn.
 	e.calls.log = nil
-	e.docker.failOn["WaitHealthy"] = errBoom
+	e.docker.failWaitHealthy = errBoom
 	if err := e.p.Up(context.Background(), e.stack); err != nil {
 		t.Fatalf("up with an exited service failed: %v", err)
 	}
-	e.docker.failOn["UpAll"] = errBoom
+	e.docker.failUpAll = errBoom
 	if err := e.p.Up(context.Background(), e.stack); !errors.Is(err, errBoom) {
 		t.Fatalf("failed up: %v", err)
 	}
@@ -172,7 +172,7 @@ func TestUpAndDown(t *testing.T) {
 	assertCalls(t, e.calls.list(), []string{"docker.Services", "docker.Down"})
 	// The project check (Services) fails: nothing is removed.
 	e.calls.log = nil
-	e.docker.failOn["Services"] = errBoom
+	e.docker.failServices = errBoom
 	if err := e.p.Down(context.Background(), e.stack); !errors.Is(err, errBoom) {
 		t.Fatalf("down: %v", err)
 	}
@@ -182,10 +182,16 @@ func TestUpAndDown(t *testing.T) {
 // Pulling the missing images first (issue #28) never stops a start: if the
 // check or the pull fails, compose up runs anyway and pulls itself.
 func TestUpPullMissingFailures(t *testing.T) {
-	for _, method := range []string{"ConfiguredImages", "Pull"} {
-		t.Run(method, func(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		setFail func(*fakeDocker)
+	}{
+		{"ConfiguredImages", func(d *fakeDocker) { d.failConfiguredImages = errBoom }},
+		{"Pull", func(d *fakeDocker) { d.failPull = errBoom }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
-			e.docker.failOn[method] = errBoom
+			tc.setFail(e.docker)
 			if err := e.p.Up(context.Background(), e.stack); err != nil {
 				t.Fatal(err)
 			}

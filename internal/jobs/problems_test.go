@@ -157,7 +157,7 @@ func TestChangeStateDelta(t *testing.T) {
 			name: "degraded same: accepted",
 			setup: func(e *env) {
 				e.docker.services[0].Health = "unhealthy"
-				e.docker.failOn["WaitHealthy"] = errBoom
+				e.docker.failWaitHealthy = errBoom
 			},
 			wantErr: "",
 		},

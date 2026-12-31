@@ -47,35 +47,35 @@ func TestUpdate(t *testing.T) {
 		{
 			name:      "pull fails: nothing is stopped",
 			opts:      UpdateOptions{Backup: true},
-			setup:     func(e *env) { e.docker.failOn["Pull"] = errBoom },
+			setup:     func(e *env) { e.docker.failPull = errBoom },
 			wantCalls: []string{check, svcs, pull},
 			wantErr:   "pulling images (the stack was not changed)",
 		},
 		{
 			name:      "repository unreachable: nothing happens",
 			opts:      UpdateOptions{Backup: true},
-			setup:     func(e *env) { e.restic.failOn["CheckRepo"] = errBoom },
+			setup:     func(e *env) { e.restic.failCheckRepo = errBoom },
 			wantCalls: []string{check},
 			wantErr:   "repository not reachable",
 		},
 		{
 			name:      "pre-stop snapshot fails: continue without parent",
 			opts:      UpdateOptions{Backup: true},
-			setup:     func(e *env) { e.restic.failOn["Backup:pre-stop"] = errBoom },
+			setup:     func(e *env) { e.restic.failBackupPreStop = errBoom },
 			wantCalls: []string{check, svcs, pull, cmp, prestop, stop, "restic.Backup tag=final parent= host=host-a", up, healthy, delta, after},
 			wantRes:   ChangeResult{Snapshot: "snap-final"},
 		},
 		{
 			name:      "final snapshot fails after stop: old containers restart, no up",
 			opts:      UpdateOptions{Backup: true},
-			setup:     func(e *env) { e.restic.failOn["Backup:final"] = errBoom },
+			setup:     func(e *env) { e.restic.failBackupFinal = errBoom },
 			wantCalls: []string{check, svcs, pull, cmp, prestop, stop, final, start, healthy},
 			wantRes:   ChangeResult{PreStopSnapshot: "snap-pre-stop"},
 			wantErr:   "final snapshot (the stack was not changed)",
 		},
 		{
 			name:      "stop fails: old containers restart",
-			setup:     func(e *env) { e.docker.failOn["Stop"] = errBoom },
+			setup:     func(e *env) { e.docker.failStop = errBoom },
 			wantCalls: []string{svcs, pull, cmp, stop, start, healthy},
 			wantErr:   "stopping stack",
 		},
@@ -91,7 +91,7 @@ func TestUpdate(t *testing.T) {
 			// continue-without has no rollback point: loud failure.
 			name: "unhealthy with continue-without: no rollback",
 			setup: func(e *env) {
-				e.docker.failOn["WaitHealthy"] = errBoom
+				e.docker.failWaitHealthy = errBoom
 				e.docker.afterUp = append([]docker.ServiceState(nil), e.docker.services...)
 				e.docker.afterUp[0].Health = "unhealthy"
 			},
@@ -104,7 +104,7 @@ func TestUpdate(t *testing.T) {
 			// change is accepted with a note, not rolled back.
 			name: "pre-existing unhealthy with continue-without: accepted with note",
 			setup: func(e *env) {
-				e.docker.failOn["WaitHealthy"] = errBoom
+				e.docker.failWaitHealthy = errBoom
 				e.docker.services[0].Health = "unhealthy" // before AND after
 			},
 			wantCalls: []string{svcs, pull, cmp, stop, up, healthy, delta, after},
@@ -141,7 +141,7 @@ func TestUpdate(t *testing.T) {
 		{
 			name:      "reading the state after the update fails: success, nothing recorded",
 			opts:      UpdateOptions{Backup: true},
-			setup:     func(e *env) { e.docker.failOn["ServicesAfter"] = errBoom },
+			setup:     func(e *env) { e.docker.failServicesAfter = errBoom },
 			wantCalls: []string{check, svcs, pull, cmp, prestop, stop, final, up, healthy, delta, after},
 			wantRes:   ChangeResult{PreStopSnapshot: "snap-pre-stop", Snapshot: "snap-final"},
 		},
@@ -202,7 +202,7 @@ func TestUpdate(t *testing.T) {
 		{
 			name:      "comparing fails: nothing touched",
 			opts:      UpdateOptions{Backup: true},
-			setup:     func(e *env) { e.docker.failOn["ConfiguredImages"] = errBoom },
+			setup:     func(e *env) { e.docker.failConfiguredImages = errBoom },
 			wantCalls: []string{check, svcs, pull, cmp},
 			wantErr:   "comparing images (the stack was not changed)",
 		},
@@ -270,7 +270,7 @@ func TestUpdateRollback(t *testing.T) {
 		// Issue #70: the health wait fails and a NEW problem appears
 		// (app unhealthy after, fine before) — rollback.
 		{"unhealthy", func(e *env) {
-			e.docker.failOn["WaitHealthy"] = errBoom
+			e.docker.failWaitHealthy = errBoom
 			e.docker.afterUp = append([]docker.ServiceState(nil), e.docker.services...)
 			e.docker.afterUp[0].Health = "unhealthy"
 		},
@@ -278,7 +278,7 @@ func TestUpdateRollback(t *testing.T) {
 		// Issue #70: the health wait fails, but the problem after (app
 		// unhealthy) existed before too — accepted with a note, no rollback.
 		{"pre-existing unhealthy: accepted", func(e *env) {
-			e.docker.failOn["WaitHealthy"] = errBoom
+			e.docker.failWaitHealthy = errBoom
 			e.docker.services[0].Health = "unhealthy" // before AND after
 		},
 			append(append(append([]string{}, head...), "docker.WaitHealthy", "docker.Services", "docker.Services"), nil...)},
@@ -320,7 +320,7 @@ func TestUpdateRollback(t *testing.T) {
 func TestUpdateRollbackFails(t *testing.T) {
 	e := rollbackEnv(t)
 	e.docker.upFailures = 1
-	e.restic.failOn["Restore"] = errBoom
+	e.restic.failRestore = errBoom
 	res, err := e.p.Update(context.Background(), e.stack, UpdateOptions{Backup: true})
 	if err == nil || !strings.Contains(err.Error(), "rollback to snapshot "+snapID[:8]+" failed") {
 		t.Fatalf("err = %v", err)

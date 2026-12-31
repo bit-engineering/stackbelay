@@ -32,7 +32,7 @@ func TestLockedRepositoryStopsNothing(t *testing.T) {
 	)
 	t.Run("backup", func(t *testing.T) {
 		e := newEnv(t)
-		e.restic.failOn["Backup:pre-stop"] = lockedErr(t)
+		e.restic.failBackupPreStop = lockedErr(t)
 		_, err := e.p.Backup(context.Background(), e.stack)
 		if !restic.IsLocked(err) {
 			t.Fatalf("err = %v", err)
@@ -41,7 +41,7 @@ func TestLockedRepositoryStopsNothing(t *testing.T) {
 	})
 	t.Run("update", func(t *testing.T) {
 		e := newEnv(t)
-		e.restic.failOn["Backup:pre-stop"] = lockedErr(t)
+		e.restic.failBackupPreStop = lockedErr(t)
 		res, err := e.p.Update(context.Background(), e.stack, UpdateOptions{Backup: true})
 		if !restic.IsLocked(err) || res.RolledBack {
 			t.Fatalf("err = %v, res %+v", err, res)
@@ -54,7 +54,7 @@ func TestLockedRepositoryStopsNothing(t *testing.T) {
 	})
 	t.Run("other pre-stop failures still continue", func(t *testing.T) {
 		e := newEnv(t)
-		e.restic.failOn["Backup:pre-stop"] = errBoom
+		e.restic.failBackupPreStop = errBoom
 		if _, err := e.p.Backup(context.Background(), e.stack); err != nil {
 			t.Fatalf("err = %v", err)
 		}

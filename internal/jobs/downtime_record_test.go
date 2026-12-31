@@ -25,9 +25,9 @@ func TestStackDowntimeBackup(t *testing.T) {
 		wantStopped, wantStarted bool
 	}{
 		{"stopped and started again", nil, true, true},
-		{"final snapshot fails: still started again", func(e *env) { e.restic.failOn["Backup:final"] = errBoom }, true, true},
-		{"start fails: no start time", func(e *env) { e.docker.failOn["Start"] = errBoom }, true, false},
-		{"stop fails: nothing recorded", func(e *env) { e.docker.failOn["Stop"] = errBoom }, false, false},
+		{"final snapshot fails: still started again", func(e *env) { e.restic.failBackupFinal = errBoom }, true, true},
+		{"start fails: no start time", func(e *env) { e.docker.failStart = errBoom }, true, false},
+		{"stop fails: nothing recorded", func(e *env) { e.docker.failStop = errBoom }, false, false},
 		{"stack was not running: no downtime", func(e *env) {
 			e.docker.services = []docker.ServiceState{{Name: "app", State: "exited"}}
 		}, false, false},
@@ -67,7 +67,7 @@ func TestStackDowntimeUpdateRollback(t *testing.T) {
 	// A failed rollback leaves the stack down: no start time.
 	e = rollbackEnv(t)
 	e.docker.upFailures = 1
-	e.restic.failOn["Restore"] = errBoom
+	e.restic.failRestore = errBoom
 	_, _ = e.p.Update(context.Background(), e.stack, UpdateOptions{Backup: true})
 	if stopped, started := e.p.StackDowntime(); stopped.IsZero() || !started.IsZero() {
 		t.Fatalf("failed rollback: stopped %v, started %v", stopped, started)
