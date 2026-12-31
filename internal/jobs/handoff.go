@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -199,6 +200,34 @@ type Spec struct {
 	Requester string `json:"requester,omitempty"` // username, "" for scheduled jobs
 }
 
+// specOptionFields lists the option fields of Spec outside the common
+// ones (version, id, type, stack, trigger, requester), each with the job
+// types that may carry it. Validate checks every set field against this
+// table once — a new option is added here, not excluded by hand in
+// several cases. The table is per field rather than per option group
+// because CarryOverJobs may be carried by restore and change jobs alike.
+var specOptionFields = []struct {
+	name    string
+	set     func(Spec) bool
+	allowed []Type
+}{
+	{"image minimum age", func(s Spec) bool { return s.ImageMinAgeHours != 0 }, []Type{TypeCleanup}},
+	{"kept images", func(s Spec) bool { return len(s.KeepImages) > 0 }, []Type{TypeCleanup}},
+	{"snapshot id", func(s Spec) bool { return s.SnapshotID != "" }, []Type{TypeRestore}},
+	{"no-start", func(s Spec) bool { return s.NoStart }, []Type{TypeRestore}},
+	{"pin-images", func(s Spec) bool { return s.PinImages }, []Type{TypeRestore}},
+	{"tag fallback", func(s Spec) bool { return s.TagFallback }, []Type{TypeRestore}},
+	{"import", func(s Spec) bool { return s.Import }, []Type{TypeRestore}},
+	{"download limit", func(s Spec) bool { return s.LimitDownloadKiB != 0 }, []Type{TypeRestore}},
+	{"carry-over", func(s Spec) bool { return s.CarryOverJobs != "" }, []Type{TypeRestore, TypeUpdate, TypeComposeApply}},
+	{"no-backup", func(s Spec) bool { return s.NoBackup }, []Type{TypeUpdate, TypeComposeApply}},
+	{"rollback methods", func(s Spec) bool { return len(s.Methods) > 0 }, []Type{TypeUpdate, TypeComposeApply}},
+	{"rollback method drops", func(s Spec) bool { return len(s.MethodDrops) > 0 }, []Type{TypeUpdate, TypeComposeApply}},
+	{"compose checksums", func(s Spec) bool {
+		return s.ComposeSHA256 != "" || s.ComposeBaseSHA256 != "" || s.EnvSHA256 != "" || s.EnvBaseSHA256 != ""
+	}, []Type{TypeComposeApply}},
+}
+
 // Validate checks all fields. The worker calls it on every spec it reads.
 func (s Spec) Validate() error {
 	switch {
@@ -211,22 +240,10 @@ func (s Spec) Validate() error {
 	case !s.Type.Host() && !stacks.ValidName(s.Stack):
 		return fmt.Errorf("invalid stack name %q", truncate(s.Stack))
 	}
-	if !s.Type.Host() && (s.ImageMinAgeHours != 0 || len(s.KeepImages) > 0) {
-		return fmt.Errorf("cleanup options set on a job of type %s", s.Type)
-	}
-	if s.Type != TypeRestore && (s.Import || s.LimitDownloadKiB != 0) {
-		return fmt.Errorf("restore options set on a job of type %s", s.Type)
-	}
-	if s.LimitDownloadKiB < 0 || s.LimitDownloadKiB > restic.MaxLimitKiB {
-		return fmt.Errorf("invalid download limit %d KiB/s", s.LimitDownloadKiB)
-	}
 	for _, m := range s.Methods {
 		if !rollback.Known(rollback.Method(m)) {
 			return fmt.Errorf("invalid rollback method %q", truncate(m))
 		}
-	}
-	if len(s.Methods) > 0 && s.Type != TypeUpdate && s.Type != TypeComposeApply {
-		return fmt.Errorf("rollback methods set on a job of type %s", s.Type)
 	}
 	inChain := make(map[string]bool, len(s.Methods))
 	for _, m := range s.Methods {
@@ -240,8 +257,15 @@ func (s Spec) Validate() error {
 			return fmt.Errorf("rollback method %q both in the chain and dropped", truncate(string(d.Method)))
 		}
 	}
-	if len(s.MethodDrops) > 0 && s.Type != TypeUpdate && s.Type != TypeComposeApply {
-		return fmt.Errorf("rollback method drops set on a job of type %s", s.Type)
+	// Every option field may be carried only by the job types listed for
+	// it in specOptionFields.
+	for _, f := range specOptionFields {
+		if f.set(s) && !slices.Contains(f.allowed, s.Type) {
+			return fmt.Errorf("%s set on a job of type %s", f.name, s.Type)
+		}
+	}
+	if s.LimitDownloadKiB < 0 || s.LimitDownloadKiB > restic.MaxLimitKiB {
+		return fmt.Errorf("invalid download limit %d KiB/s", s.LimitDownloadKiB)
 	}
 	if s.Import && s.CarryOverJobs != "" {
 		return errors.New("an import restores into a new directory: no carry-over option")
@@ -252,21 +276,10 @@ func (s Spec) Validate() error {
 	case len(s.Requester) > 64 || strings.ContainsFunc(s.Requester, func(r rune) bool { return r < ' ' }):
 		return errors.New("invalid requester")
 	}
-	if s.TagFallback && (s.Type != TypeRestore || !s.PinImages) {
+	if s.TagFallback && !s.PinImages {
 		return errors.New("the tag fallback needs a restore with pinned image versions")
 	}
-	if s.Type != TypeComposeApply && (s.ComposeSHA256 != "" || s.ComposeBaseSHA256 != "" ||
-		s.EnvSHA256 != "" || s.EnvBaseSHA256 != "") {
-		return errors.New("compose options set on a job that does not apply a compose file")
-	}
 	switch s.Type {
-	case TypeBackup:
-		if s.SnapshotID != "" || s.NoStart || s.PinImages || s.CarryOverJobs != "" {
-			return errors.New("restore options set on a backup job")
-		}
-		if s.NoBackup {
-			return errors.New("update options set on a backup job")
-		}
 	case TypeRestore:
 		if !restic.SnapshotIDPattern.MatchString(s.SnapshotID) {
 			return fmt.Errorf("invalid snapshot id %q", truncate(s.SnapshotID))
@@ -274,14 +287,8 @@ func (s Spec) Validate() error {
 		if s.CarryOverJobs != "" && !ValidCarryOver(s.CarryOverJobs) {
 			return fmt.Errorf("invalid carry-over directory %q", truncate(s.CarryOverJobs))
 		}
-		if s.NoBackup {
-			return errors.New("update options set on a restore job")
-		}
 	case TypeUpdate, TypeComposeApply:
 		// The pre-stop snapshot is always taken (with a repository).
-		if s.SnapshotID != "" || s.NoStart || s.PinImages {
-			return fmt.Errorf("backup or restore options set on a job of type %s", s.Type)
-		}
 		if s.CarryOverJobs != "" && !ValidCarryOver(s.CarryOverJobs) {
 			return fmt.Errorf("invalid carry-over directory %q", truncate(s.CarryOverJobs))
 		}
@@ -291,10 +298,6 @@ func (s Spec) Validate() error {
 			}
 		}
 	case TypeCleanup:
-		if s.SnapshotID != "" || s.NoStart || s.PinImages ||
-			s.CarryOverJobs != "" || s.NoBackup {
-			return errors.New("stack options set on a cleanup job")
-		}
 		if s.ImageMinAgeHours < 0 || s.ImageMinAgeHours > MaxImageMinAgeHours {
 			return fmt.Errorf("invalid image minimum age %d h", s.ImageMinAgeHours)
 		}
@@ -306,11 +309,8 @@ func (s Spec) Validate() error {
 				return fmt.Errorf("invalid image id %q", truncate(id))
 			}
 		}
-	case TypeStop, TypeStart, TypeRestart, TypeUp, TypeDown:
-		if s.SnapshotID != "" || s.NoStart || s.PinImages ||
-			s.CarryOverJobs != "" || s.NoBackup {
-			return fmt.Errorf("options set on a job of type %s", s.Type)
-		}
+	case TypeBackup, TypeStop, TypeStart, TypeRestart, TypeUp, TypeDown:
+		// No per-type validation beyond the option field table.
 	default:
 		return fmt.Errorf("unknown job type %q", truncate(string(s.Type)))
 	}

@@ -286,3 +286,49 @@ func TestCleanupSpecRoundTrip(t *testing.T) {
 		t.Fatal("too many images to keep accepted")
 	}
 }
+
+// TestSpecValidateOptionFields pins the option field table: which job
+// type may carry which option, and the unified membership message.
+func TestSpecValidateOptionFields(t *testing.T) {
+	spec := func(t Type) Spec {
+		return Spec{Version: handoffVersion, ID: testJobID, Type: t, Stack: "web"}
+	}
+	for _, tt := range []struct {
+		name    string
+		mutate  func(*Spec)
+		typ     Type
+		wantErr string
+	}{
+		{"no-start on a backup", func(s *Spec) { s.NoStart = true }, TypeBackup, "no-start set on a job of type backup"},
+		{"snapshot id on an update", func(s *Spec) { s.SnapshotID = "0123abcd" }, TypeUpdate, "snapshot id set on a job of type update"},
+		{"methods on a restore", func(s *Spec) { s.Methods = []string{"restic"} }, TypeRestore, "rollback methods set on a job of type restore"},
+		{"no-backup on a cleanup", func(s *Spec) { s.NoBackup = true; s.Stack = "" }, TypeCleanup, "no-backup set on a job of type cleanup"},
+		{"compose checksums on an update", func(s *Spec) { s.ComposeSHA256 = strings.Repeat("a", 64) }, TypeUpdate, "compose checksums set on a job of type update"},
+		{"kept images on a backup", func(s *Spec) { s.KeepImages = []string{"sha256:ab"} }, TypeBackup, "kept images set on a job of type backup"},
+		{"carry-over on a backup", func(s *Spec) { s.CarryOverJobs = "data/jobs" }, TypeBackup, "carry-over set on a job of type backup"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := spec(tt.typ)
+			tt.mutate(&s)
+			err := s.Validate()
+			if err == nil || err.Error() != tt.wantErr {
+				t.Errorf("Validate() = %v, want %q", err, tt.wantErr)
+			}
+		})
+	}
+	// Carry-over is allowed on restore and change jobs alike.
+	for _, typ := range []Type{TypeRestore, TypeUpdate, TypeComposeApply} {
+		s := spec(typ)
+		s.CarryOverJobs = "data/jobs"
+		if typ == TypeRestore {
+			s.SnapshotID = "0123abcd"
+		}
+		if typ == TypeComposeApply {
+			s.ComposeSHA256 = strings.Repeat("a", 64)
+			s.ComposeBaseSHA256 = strings.Repeat("b", 64)
+		}
+		if err := s.Validate(); err != nil {
+			t.Errorf("carry-over on %s: %v", typ, err)
+		}
+	}
+}
