@@ -44,7 +44,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	c := &calls{}
-	d := &fakeDocker{calls: c, services: []docker.ServiceState{
+	d := &fakeDocker{calls: c, composeFile: cf, services: []docker.ServiceState{
 		{Name: "app", State: "running", ImageRef: "nextcloud:29", ContainerID: "9f8e9f8e9f8e",
 			ImageID: testImageID, RepoDigests: []string{"other@sha256:" + strings.Repeat("0", 64), testDigest}},
 		{Name: "db", State: "running", ImageRef: "postgres:16", ContainerID: "db0db0db0db0"},

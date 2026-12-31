@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -43,7 +44,6 @@ type fakeDocker struct {
 	// intended failure and the test passed for the wrong reason.
 	failConfiguredImages error
 	failServices         error
-	failServicesAfter    error // Services from the second call on (see servicesAfter)
 	failPull             error
 	failStop             error
 	failStart            error
@@ -63,8 +63,8 @@ type fakeDocker struct {
 	upFiles    []string
 	upOverride string
 	// orphans are services Services reports as not in the compose file;
-	// orphansAfter only from the second call on (a compose change removed
-	// them).
+	// orphansAfter join orphans when the after-state is promoted (a
+	// compose change removed them).
 	orphans, orphansAfter []string
 	// missingImages are references ImageExists reports as absent.
 	missingImages []string
@@ -73,10 +73,21 @@ type fakeDocker struct {
 	goneImages []string
 	// upFailures makes the next n Up calls fail with errBoom (in addition to failUp).
 	upFailures int
-	// servicesAfter, if set, is returned by Services from the second call
-	// on (the services of an edited compose file).
+	// servicesAfter, if set, becomes the current state once the change
+	// that caused it is observed: Services promotes it when the compose
+	// file on disk changed since the previous call (ComposeApply writes
+	// the new file mid-job, and the real CLI reads the file currently on
+	// disk), and Up promotes it on success (an update brought the new
+	// state up). Until then Services keeps returning the old state.
 	servicesAfter []docker.ServiceState
-	servicesCalls int
+	// composeFile and lastCompose let Services observe mid-job edits of
+	// the compose file (see servicesAfter).
+	composeFile string
+	lastCompose []byte
+	// failServicesAfterUp, if set, fails every Services call after a
+	// successful Up: the state reads that follow the change.
+	failServicesAfterUp error
+	upSucceeded         bool
 	// afterUp, if set, replaces the services after a successful Up: the
 	// state the stack is really in once the change started. Issue #70
 	// tests model new and pre-existing problems with it (the state-delta
@@ -100,14 +111,46 @@ func (f *fakeDocker) ConfiguredImages(ctx context.Context, dir string, services 
 
 func (f *fakeDocker) Services(ctx context.Context, dir string) ([]docker.ServiceState, error) {
 	f.calls.add("docker.Services")
-	f.servicesCalls++
-	if err := f.failServicesAfter; err != nil && f.servicesCalls > 1 {
-		return nil, err
-	}
-	if f.servicesAfter != nil && f.servicesCalls > 1 {
-		return defined(f.servicesAfter, append(f.orphans, f.orphansAfter...)), f.failServices
+	f.observeComposeEdit()
+	if f.failServicesAfterUp != nil && f.upSucceeded {
+		return nil, f.failServicesAfterUp
 	}
 	return defined(f.services, f.orphans), f.failServices
+}
+
+// observeComposeEdit promotes the after-state when the compose file on
+// disk changed since the previous Services call: ComposeApply writes the
+// new file mid-job, and the real CLI derives the defined services from
+// the file currently on disk.
+func (f *fakeDocker) observeComposeEdit() {
+	if f.composeFile == "" {
+		return
+	}
+	b, err := os.ReadFile(f.composeFile)
+	if err != nil {
+		return
+	}
+	if f.lastCompose == nil {
+		f.lastCompose = b
+		return
+	}
+	if bytes.Equal(b, f.lastCompose) {
+		return
+	}
+	f.lastCompose = b
+	f.promoteAfter()
+}
+
+// promoteAfter makes the after-state current: the change that caused it
+// (a compose edit or a successful up) has happened.
+func (f *fakeDocker) promoteAfter() {
+	if f.servicesAfter == nil {
+		return
+	}
+	f.services = f.servicesAfter
+	f.servicesAfter = nil
+	f.orphans = append(f.orphans, f.orphansAfter...)
+	f.orphansAfter = nil
 }
 
 // defined marks every service as in the compose file, except the orphans
@@ -176,7 +219,10 @@ func (f *fakeDocker) Up(ctx context.Context, dir string, composeFiles, services 
 	if f.afterUp != nil {
 		f.services = f.afterUp
 		f.servicesAfter = nil
+	} else {
+		f.promoteAfter()
 	}
+	f.upSucceeded = true
 	return nil
 }
 

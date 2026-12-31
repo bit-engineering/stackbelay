@@ -141,7 +141,7 @@ func TestUpdate(t *testing.T) {
 		{
 			name:      "reading the state after the update fails: success, nothing recorded",
 			opts:      UpdateOptions{Backup: true},
-			setup:     func(e *env) { e.docker.failServicesAfter = errBoom },
+			setup:     func(e *env) { e.docker.failServicesAfterUp = errBoom },
 			wantCalls: []string{check, svcs, pull, cmp, prestop, stop, final, up, healthy, delta, after},
 			wantRes:   ChangeResult{PreStopSnapshot: "snap-pre-stop", Snapshot: "snap-final"},
 		},
