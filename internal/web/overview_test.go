@@ -38,7 +38,7 @@ func TestOverviewAttention(t *testing.T) {
 	// and cannot check for updates (no update right).
 	r = e.do(alice, http.MethodGet, "/overview/attention", nil, nil)
 	if !strings.Contains(r.body, "1 item needs attention:") || !strings.Contains(r.body, `<a href="/stacks/web">web</a>: no backup schedule`) ||
-		strings.Contains(r.body, "db") || strings.Contains(r.body, "check-updates") {
+		strings.Contains(r.body, `href="/stacks/db`) || strings.Contains(r.body, "check-updates") {
 		t.Errorf("alice:\n%s", r.body)
 	}
 
@@ -102,7 +102,10 @@ func TestOverviewSkipsRemovedDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := e.get("/overview/attention")
-	if strings.Contains(r.body, "db") || !strings.Contains(r.body, "1 item needs attention:") {
+	// Assert on the stack link, not the raw name: the fragment renders the
+	// session's random CSRF token (stacks.html), which contains short
+	// substrings like "db" by chance in ~1% of tokens.
+	if strings.Contains(r.body, `href="/stacks/db`) || !strings.Contains(r.body, "1 item needs attention:") {
 		t.Errorf("attention:\n%s", r.body)
 	}
 }
