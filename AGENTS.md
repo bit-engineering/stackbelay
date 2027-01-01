@@ -1,7 +1,7 @@
 # AGENTS.md — stackbelay
 
-<!-- conventions-sync: 99b448f3bd388871d5e3efd23b684e50295ec438 -->
-<!-- conventions-version: v0.1.2 -->
+<!-- conventions-sync: fa06c9e4c0bf8abeef0387e1e060ec8c467e4768 -->
+<!-- conventions-version: v0.1.3 -->
 
 Binding: read [docs/CODING-STYLE.md](docs/CODING-STYLE.md) before writing or reviewing code, before committing, before pushing, and before filing or closing issues. Not sure which doc you need? [docs/README.md](docs/README.md) is the router.
 
@@ -22,6 +22,10 @@ workflow: dev-main
 - [sync] docs/lang/javascript.md
 - [sync] .vibe/skills/
 - [sync] scripts/conventions-sync.sh
+
+## Template sync — pointer rows (3-way merge suggestions into the target)
+
+- [template] docs/AGENTS.template.md → AGENTS.md
 
 ## Project files — [project] pointers (never touched by the sync script)
 
