@@ -13,7 +13,7 @@ import (
 	"github.com/bit-engineering/stackbelay/internal/docker"
 )
 
-// Issue #26: compose refuses to start, recreate or pull an orphan (a
+// Compose refuses to start, recreate or pull an orphan (a
 // container whose service is no longer in the compose file): "no such
 // service". No job may hand one to compose.
 

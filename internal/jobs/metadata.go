@@ -18,7 +18,7 @@ const MetadataFile = "metadata.txt"
 const (
 	metadataHeader = "# stackbelay-metadata v1"
 	// metadataHeaderLegacy was written under StackVault, the project's
-	// early working title (issue #44). Snapshots in append-only
+	// early working title. Snapshots in append-only
 	// repositories keep it for good, so the parser accepts it too. The
 	// format is the same.
 	metadataHeaderLegacy = "# stackvault-metadata v1"

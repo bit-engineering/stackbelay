@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// Downtime slots (issue #36): only the part of a job that keeps a stack
+// Downtime slots: only the part of a job that keeps a stack
 // stopped (stop -> final snapshot -> start) is limited by
 // STACKBELAY_MAX_DOWNTIMES; the pre-stop snapshot before it and restores
 // are not. The worker asks the manager for a slot through its job

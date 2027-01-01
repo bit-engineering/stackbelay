@@ -21,7 +21,7 @@ func lockedErr(t *testing.T) error {
 	return &restic.Error{Op: "backup", Err: ee, Stderr: "repository is already locked exclusively"}
 }
 
-// A repository that stays locked (e.g. a prune on the server, issue #46)
+// A repository that stays locked (e.g. a prune on the server)
 // ends a backup or update before the stack is stopped: the final snapshot
 // would wait for the same lock with the stack down.
 func TestLockedRepositoryStopsNothing(t *testing.T) {

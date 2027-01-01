@@ -30,12 +30,12 @@ const (
 	LogFile    = "log.txt"
 	// ContainerLogsFile holds the live container logs of the stack during
 	// the job (docker compose logs --follow), started before the first
-	// state-changing Docker operation (issue #61).
+	// state-changing Docker operation.
 	ContainerLogsFile = "container-logs.txt"
 	// ComposeNewFile is the new compose file of a compose-apply job
 	// (written by the manager); ComposePreviousFile the replaced one
 	// (written by the worker, for a manual revert). EnvNewFile and
-	// EnvPreviousFile are the same for the stack's .env (issue #71), which
+	// EnvPreviousFile are the same for the stack's .env, which
 	// the editor can also change or create.
 	ComposeNewFile      = "compose.new"
 	ComposePreviousFile = "compose.previous"
@@ -78,7 +78,7 @@ const (
 )
 
 // TypeCleanup removes stopped orphan containers of the discovered stacks
-// and old dangling images (issue #19). It is a host job: it belongs to no
+// and old dangling images. It is a host job: it belongs to no
 // stack and runs alone.
 const TypeCleanup Type = "cleanup"
 
@@ -154,27 +154,27 @@ type Spec struct {
 	// the stack directory (e.g. "data/jobs"). See RestoreOptions.CarryOver.
 	CarryOverJobs string `json:"carry_over_jobs,omitempty"`
 
-	// NoBackup is obsolete (issue #76/#77): the per-job no-backup
-	// confirmation was replaced by the stack's rollback-method list. The
-	// field is still accepted so job directories written by older versions
-	// can be read (strict decoding); it is only used to derive the chain
-	// of specs written before issue #76 (empty Methods).
+	// NoBackup is obsolete: the per-job no-backup confirmation was
+	// replaced by the stack's rollback-method list. The field is still
+	// accepted so job directories written by older versions can be read
+	// (strict decoding); it is only used to derive the chain of legacy
+	// specs without a method list (empty Methods).
 	NoBackup bool `json:"no_backup,omitempty"`
-	// Methods is the ordered rollback-method chain (issue #76): the
+	// Methods is the ordered rollback-method chain: the
 	// manager's configuration-level selection from the stack's list
 	// (rollback.MethodRestic, MethodTar, MethodNone), in canonical order.
 	// The worker walks it at job start and re-checks availability itself
 	// (repository reachability for restic). Empty means a single restic
-	// entry, or none when NoBackup is set (specs written before issue #76).
+	// entry, or none when NoBackup is set (legacy specs without a method list).
 	Methods []string `json:"methods,omitempty"`
 	// MethodDrops lists the entries of the stack's rollback-method list
-	// that are unavailable by configuration (issue #76/#77). The worker
+	// that are unavailable by configuration. The worker
 	// skips them in the walk — info-logged with their reason, not tried
 	// and not counted as positions — and names them in the error when no
 	// entry wins.
 	MethodDrops []rollback.Drop `json:"method_drops,omitempty"`
 	// ObsoleteOnlyIfNew is ignored: every update skips when there is no
-	// new image (issue #41). It is still accepted so that job directories
+	// new image. It is still accepted so that job directories
 	// written by older versions can be read (strict decoding) when the
 	// manager rebuilds its job list after restoring its own stack.
 	ObsoleteOnlyIfNew bool `json:"only_if_new,omitempty"`
@@ -361,7 +361,7 @@ type Status struct {
 	ImagesChanged  []string `json:"images_changed,omitempty"`
 	ReplacedImages []string `json:"replaced_images,omitempty"`
 	// Unpinned: restore with TagFallback: services that started with their
-	// tag because their recorded image version was gone (issue #12).
+	// tag because their recorded image version was gone.
 	Unpinned []string `json:"unpinned,omitempty"`
 	// Cleanup: what was removed (FreedBytes: sizes of the removed images).
 	RemovedContainers int   `json:"removed_containers,omitempty"`
@@ -369,10 +369,10 @@ type Status struct {
 	FreedBytes        int64 `json:"freed_bytes,omitempty"`
 	// ServicesDown: a failed backup, update, compose apply or restore:
 	// services that ran before the job and do not run after it, i.e. the
-	// job left the stack (partly) down (notifications, issue #47).
+	// job left the stack (partly) down, which the notifications report.
 	ServicesDown []string `json:"services_down,omitempty"`
 	// StackStoppedAt / StackStartedAt: when the job stopped the running
-	// stack and started it again (Pipeline.StackDowntime; issue #48).
+	// stack and started it again (Pipeline.StackDowntime).
 	StackStoppedAt *time.Time `json:"stack_stopped_at,omitempty"`
 	StackStartedAt *time.Time `json:"stack_started_at,omitempty"`
 }

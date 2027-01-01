@@ -24,14 +24,13 @@ type BackupResult struct {
 
 // Backup runs the backup pipeline for stack (see docs/architecture.md):
 // metadata.txt -> pre-stop snapshot -> stop -> final snapshot -> start.
-// The pre-stop snapshot (taken while the stack runs, issue #34: always) is
+// The pre-stop snapshot is always taken while the stack runs and is
 // the parent of the final one, so the stack is only down for the changes
 // in between. Once the stack has been stopped it is always started again, even if
 // the job fails or ctx is cancelled.
 //
 // The named return value err lets the deferred restart add its own error
-// to the one being returned (a defer runs like a C# finally block, and can
-// still modify named results).
+// to the one being returned (a defer can still modify named results).
 func (p *Pipeline) Backup(ctx context.Context, stack stacks.Stack) (res BackupResult, err error) {
 	log := p.logger().With("stack", stack.Name, "job", "backup")
 
@@ -184,7 +183,7 @@ func serviceRecord(log *slog.Logger, s docker.ServiceState) (ServiceRecord, bool
 
 // pickRepoDigest chooses the repo digest that belongs to the configured image
 // reference; repositories are compared normalized ("nginx" and
-// "docker.io/library/nginx" are the same, issue #40). Only digests matching
+// "docker.io/library/nginx" are the same). Only digests matching
 // RepoDigestPattern are considered; without a match the first one is used.
 func pickRepoDigest(ref string, digests []string) string {
 	repo := docker.RefRepository(ref)
@@ -221,7 +220,7 @@ func fileSHA256(path string) (string, error) {
 // continues without parent (the final snapshot takes longer).
 //
 // A failure is not fatal, except when the repository stayed locked by
-// another process (issue #46, e.g. a prune on the server): the final
+// another process (e.g. a prune on the server): the final
 // snapshot would wait for the same lock with the stack stopped, so the job
 // ends before stopping anything.
 func (p *Pipeline) preStopSnapshot(ctx context.Context, log *slog.Logger, stack stacks.Stack) (string, error) {

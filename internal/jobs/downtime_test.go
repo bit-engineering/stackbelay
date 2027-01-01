@@ -25,7 +25,7 @@ func TestFileDowntimeGate(t *testing.T) {
 	dir := t.TempDir()
 	g := &FileDowntimeGate{Dir: dir, Poll: 5 * time.Millisecond}
 	done := make(chan error, 1)
-	// A goroutine is like Task.Run in C#; the channel carries its result.
+	// The goroutine reports its result through the channel.
 	go func() { done <- g.Acquire(context.Background()) }()
 
 	deadline := time.Now().Add(5 * time.Second)

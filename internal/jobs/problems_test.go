@@ -12,7 +12,7 @@ import (
 	"github.com/bit-engineering/stackbelay/internal/rollback"
 )
 
-// Issue #70: the problem-set helpers.
+// The problem-set helpers.
 func TestProblemSet(t *testing.T) {
 	services := []docker.ServiceState{
 		{Name: "ok", Defined: true, State: "running"},
@@ -82,7 +82,7 @@ func TestNewProblems(t *testing.T) {
 	}
 }
 
-// TestChangeStateDelta covers the decision table of issue #70 at the
+// TestChangeStateDelta covers the decision table at the
 // pipeline level: roll back iff a problem appears that was not there at
 // job start — over the whole stack, not only the verified services.
 func TestChangeStateDelta(t *testing.T) {
@@ -190,8 +190,7 @@ func TestChangeStateDelta(t *testing.T) {
 	}
 }
 
-// judgeChange: the pure state-delta decision of runChange (issue #70,
-// extracted for #100).
+// judgeChange: the pure state-delta decision of runChange.
 func TestJudgeChange(t *testing.T) {
 	clean := map[problem]bool{}
 	degraded := map[problem]bool{{"db", kindUnhealthy}: true}

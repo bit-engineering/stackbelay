@@ -61,8 +61,8 @@ func TestRestorePinnedImages(t *testing.T) {
 	}
 }
 
-// A pinning problem shows after the files are restored (in place, issue
-// #33): the stack is restored but left stopped, and nothing else runs.
+// A pinning problem shows after the files are restored (in place):
+// the stack is restored but left stopped, and nothing else runs.
 func TestRestorePinnedImagesFailsAfterRestore(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -184,7 +184,7 @@ func TestComposeFiles(t *testing.T) {
 }
 
 // With TagFallback a service whose image version the registry no longer
-// has starts with its tag; the others stay pinned (issue #12). Without it,
+// has starts with its tag; the others stay pinned. Without it,
 // or for other pull errors, the start fails as before.
 func TestRestorePinnedTagFallback(t *testing.T) {
 	e := restoreEnv(t)

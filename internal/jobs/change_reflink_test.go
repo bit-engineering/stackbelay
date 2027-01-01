@@ -18,7 +18,7 @@ import (
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 )
 
-// Issue #78: the reflink method in the change pipeline. The engine is a
+// The reflink method in the change pipeline. The engine is a
 // fake, so these tests run on any host filesystem; the engine itself is
 // tested in internal/snapshot (skip-guarded on supporting filesystems).
 
@@ -165,7 +165,7 @@ func TestChangeReflinkRollback(t *testing.T) {
 	e := newEnv(t)
 	e.docker.failWaitHealthy = errBoom
 
-	// Issue #70: a new problem after the up (app unhealthy, fine
+	// A new problem after the up (app unhealthy, fine
 	// before) — the state delta rolls the change back.
 	e.docker.afterUp = append([]docker.ServiceState(nil), e.docker.services...)
 	e.docker.afterUp[0].Health = "unhealthy"

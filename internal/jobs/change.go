@@ -41,7 +41,7 @@ type ChangeResult struct {
 	// succeeded.
 	ImagesChanged []string
 	// ReplacedImages are the image ids those services ran before. A host
-	// cleanup keeps them for a while (issue #19), so the old version is
+	// cleanup keeps them for a while, so the old version is
 	// still there for a manual rollback.
 	ReplacedImages []string
 }
@@ -51,7 +51,7 @@ type ChangeResult struct {
 var errUnchanged = errors.New("nothing to change")
 
 // ErrNoAvailableMethod is returned when a change job's rollback-method
-// chain (issue #76) has no entry available at job start: every entry
+// chain has no entry available at job start: every entry
 // failed the worker's availability check (the job log holds the per-entry
 // reasons). The config-level gate — an empty chain at dispatch — is
 // store.ErrNoRollbackMethod.
@@ -61,16 +61,16 @@ var ErrNoAvailableMethod = errors.New("no available rollback method: every entry
 // start, verify, and roll back to the backup if it does not come up.
 type change struct {
 	name string // job name for the log: "update", "compose-apply"
-	// methods is the rollback-method chain (issue #76): the manager's
+	// methods is the rollback-method chain: the manager's
 	// configuration-level selection from the stack's list, walked by
 	// runChange at job start (see Pipeline.resolveMethod).
 	methods []rollback.Method
-	// drops lists the entries unavailable by configuration (issue #76):
+	// drops lists the entries unavailable by configuration:
 	// skipped in the walk, info-logged with their reason, not tried and
 	// not counted as positions; named in the error when no entry wins.
 	// See Spec.MethodDrops.
 	drops []rollback.Drop
-	// rest is the chain remaining after the resolved method (issue #78):
+	// rest is the chain remaining after the resolved method:
 	// the snapshot-time fallback walks it when the reflink copy fails.
 	rest []rollback.Method
 	// method is the resolved rollback method, set by runChange after
@@ -95,11 +95,11 @@ type change struct {
 func (c change) none() bool { return c.method == rollback.MethodNone }
 
 // tar reports whether the change uses the ephemeral tar.zst snapshot
-// inside the stack directory (issue #76).
+// inside the stack directory.
 func (c change) tar() bool { return c.method == rollback.MethodTar }
 
 // reflink reports whether the change uses the ephemeral reflink copy
-// inside the stack directory (issue #78).
+// inside the stack directory.
 func (c change) reflink() bool { return c.method == rollback.MethodReflink }
 
 // snapshotRef renders the snapshot reference of a result for messages:
@@ -162,8 +162,8 @@ func (p *Pipeline) resolveMethod(ctx context.Context, log *slog.Logger, stack st
 	return "", nil, coded(CodeNoMethod, ErrNoAvailableMethod)
 }
 
-// logWonMethod logs the outcome of the chain walk by tried position
-// (issue #76): the first tried entry winning is the standing
+// logWonMethod logs the outcome of the chain walk by tried position:
+// the first tried entry winning is the standing
 // configuration (info); a later tried entry winning means earlier tried
 // entries failed at runtime — one warning with the reasons.
 // continue-without always names the consequence.
@@ -192,7 +192,7 @@ type changeVerdict struct {
 	failure  error // the failure to roll back with, wrapped with the new problems
 }
 
-// judgeChange decides by state delta (issue #70) whether a settled
+// judgeChange decides by state delta whether a settled
 // change is accepted or must be rolled back: the change rolls back iff
 // a problem appears that was not there at job start. It is pure — the
 // caller reads the stack state and passes the problem sets. A failed
@@ -226,7 +226,7 @@ func healthTimedOut(failure error) bool {
 // wait until running/healthy. Snapshots are only taken with the restic or
 // tar method: restic takes a pre-stop and a final snapshot in the
 // repository, tar takes one tar.zst snapshot inside the stack directory
-// after the stop (issue #76). A stack whose services are all stopped
+// after the stop. A stack whose services are all stopped
 // (allowed without c.requireRunning) is not stopped and not started; its
 // single snapshot is the final one.
 //
@@ -237,7 +237,7 @@ func healthTimedOut(failure error) bool {
 // success or a completed rollback and retained otherwise (see the
 // preflight).
 //
-// Issue #70: whether a failed start rolls back is decided by state delta,
+// Whether a failed start rolls back is decided by state delta,
 // not by the health wait alone — the stack's problem set (per service and
 // kind) is captured at job start and after the change settled, and the
 // change rolls back iff a problem appears that was not there before. A
@@ -300,7 +300,7 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 			"(it recreates the running services)", c.name)
 	}
 	log.Info("recorded stack state", "services", len(services), "running", running)
-	// Issue #70: the problem set at job start — the baseline of the
+	// The problem set at job start — the baseline of the
 	// state-delta decision after the change (rollback iff a problem
 	// appears that was not there before).
 	beforeProblems := problemSet(services)
@@ -416,7 +416,7 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 		return res, nil
 	}
 	if failure == nil || healthWait {
-		// Issue #70: rollback by state delta — the health wait's verdict
+		// Rollback by state delta — the health wait's verdict
 		// alone no longer decides. Capture the stack's problem set after
 		// the change settled and roll back iff a problem appears that was
 		// not there at job start (beforeProblems), over the whole stack,
@@ -438,10 +438,9 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 			if v.accepted {
 				// No new problem: accept the change. With pre-existing
 				// problems kept, the job log says so (accept ≠ hide) — at
-				// info level: a pre-existing condition is not a new alarm
-				// (the #76 warning policy reserves warnings for runtime
-				// degradation during the job; the Overview keeps flagging
-				// the stack).
+				// info level: a pre-existing condition is not a new alarm —
+				// warnings are reserved for runtime degradation during the
+				// job; the Overview keeps flagging the stack.
 				if len(afterProblems) > 0 {
 					log.Info(c.name+" accepted; pre-existing problems kept",
 						"problems", formatProblems(sortedProblems(afterProblems)))
@@ -483,7 +482,7 @@ func (p *Pipeline) runChange(ctx context.Context, stack stacks.Stack, c change) 
 }
 
 // snapshotFallback continues the method chain at snapshot time after the
-// reflink copy failed (issue #78): the remaining entries are tried for a
+// reflink copy failed: the remaining entries are tried for a
 // rollback point — tar takes a snapshot, continue-without runs loud,
 // anything else is skipped with a reason. It returns the method and
 // snapshot reference that actually ran, so cleanup and rollback follow
@@ -522,8 +521,8 @@ func (p *Pipeline) snapshotFallback(dctx context.Context, log *slog.Logger, stac
 	return "", "", coded(CodeNoMethod, fmt.Errorf("reflink snapshot failed and no fallback entry available: %s", strings.Join(reasons, "; ")))
 }
 
-// ephemeralRollback restores an ephemeral snapshot (tar or reflink, issue
-// #76/#78) over the stack directory and starts the stack with the image
+// ephemeralRollback restores an ephemeral snapshot (tar or reflink)
+// over the stack directory and starts the stack with the image
 // versions recorded in the restored metadata.txt — the ephemeral methods'
 // equivalent of the restic rollback (Restore with skipSafetySnapshot and
 // PinImages). The stack is marked incomplete while the restore runs; a
@@ -581,7 +580,7 @@ func (e *healthWaitError) Unwrap() error { return e.err }
 // until those in verify run (and are healthy, if they have a
 // healthcheck). It reports whether a failure came from the health
 // wait (false: "compose up" itself failed) — runChange needs the
-// distinction for the state-delta decision (issue #70). Unlike bringUp,
+// distinction for the state-delta decision. Unlike bringUp,
 // a health problem is an error: it decides whether the change is rolled
 // back. Like bringUp it ignores the job's cancellation: the stack is
 // stopped and must come up.

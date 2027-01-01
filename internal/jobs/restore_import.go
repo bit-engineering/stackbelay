@@ -12,11 +12,11 @@ import (
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 )
 
-// Import is the first restore of a stack from another host (issue #1, see
+// Import is the first restore of a stack from another host (see
 // "Restore from another host" in docs/architecture.md): the stack directory
 // does not exist yet, so there is nothing to stop or to protect with a
 // safety snapshot. The directory is created and the snapshot restored into
-// it like any restore (issue #33).
+// it like any restore.
 //
 // target comes from stacks.ImportTarget: no directory yet, or one left by
 // an incomplete import (stacks.IncompleteMarker), which is continued: only

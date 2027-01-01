@@ -76,7 +76,7 @@ func TestImportWithoutStart(t *testing.T) {
 }
 
 // A failed import keeps what it restored, marked as incomplete; running it
-// again continues it (issue #33: a long first import over the internet
+// again continues it (a long first import over the internet
 // must not start from zero after a timeout or a network error).
 func TestImportFailureCanBeContinued(t *testing.T) {
 	e, target := importEnv(t)

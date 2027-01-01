@@ -98,7 +98,7 @@ type pinnedService struct {
 // restored stack stays stopped). With tagFallback, a service whose image
 // version the registry no longer has (docker.IsImageNotFound) is left out
 // of the override, so it starts with its tag; such services are returned
-// as unpinned (issue #12).
+// as unpinned.
 func (p *Pipeline) preparePinning(ctx context.Context, log *slog.Logger, stackName, staging, finalDir string,
 	tagFallback bool) (files, unpinned []string, cleanup func(), err error) {
 	f, err := os.Open(filepath.Join(staging, MetadataFile)) //nolint:gosec // G304: inside the staging directory

@@ -7,7 +7,7 @@ import (
 	"github.com/bit-engineering/stackbelay/internal/docker"
 )
 
-// Issue #70: rollback by state delta. A change job (update, compose
+// Rollback by state delta. A change job (update, compose
 // apply) captures the stack's problem set at job start and again after
 // the change settled; it rolls back iff a problem appears that was not
 // there before. A stack that was degraded before and is degraded the

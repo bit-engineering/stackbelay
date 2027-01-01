@@ -77,7 +77,7 @@ type FileProgress struct {
 	// Now defaults to time.Now (tests override it).
 	Now func() time.Time
 
-	// mu guards the fields below, like a C# lock: transfer updates come
+	// mu guards the fields below: transfer updates come
 	// from restic's output, details possibly from another goroutine.
 	mu        sync.Mutex
 	cur       Progress

@@ -10,7 +10,7 @@ import (
 	"github.com/bit-engineering/stackbelay/internal/stacks"
 )
 
-// Host cleanup (issue #19, see "Host cleanup" in docs/architecture.md).
+// Host cleanup (see "Host cleanup" in docs/architecture.md).
 // The rules live here, so the manager's preview and the worker's job decide
 // alike; the job recomputes them and trusts nothing from the preview.
 

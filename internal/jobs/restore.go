@@ -22,7 +22,7 @@ type RestoreOptions struct {
 	SnapshotID string
 	// skipSafetySnapshot: no pre-restore snapshot. Only for the automatic
 	// rollback (its final snapshot was taken minutes before); every other
-	// restore takes one (issue #33).
+	// restore takes one.
 	skipSafetySnapshot bool
 	// NoStart leaves the stack stopped after a successful restore.
 	NoStart bool
@@ -30,7 +30,7 @@ type RestoreOptions struct {
 	// snapshot's metadata.txt (by repo digest) instead of the tags in
 	// compose.yml. See "Pinning image versions on restore".
 	PinImages bool
-	// TagFallback (with PinImages, issue #12): a service whose recorded
+	// TagFallback (with PinImages): a service whose recorded
 	// image version the registry no longer has starts with its tag from
 	// compose.yml instead of failing the start. Only for "not found"
 	// (docker.IsImageNotFound); other pull errors still fail.
@@ -76,8 +76,8 @@ const (
 // docs/architecture.md): validate snapshot -> stop -> safety snapshot ->
 // restore over the stack directory -> start. Only files that differ from
 // the snapshot are read from the repository and rewritten; files that are
-// not in the snapshot are deleted (issue #33: there is no restore into a
-// second directory).
+// not in the snapshot are deleted (there is no restore into a second
+// directory).
 //
 // Before restic starts writing, any failure starts the services that were
 // running before again. After that, a failure leaves the stack stopped:
@@ -317,7 +317,7 @@ func (p *Pipeline) applyDirMetadata(ctx context.Context, log *slog.Logger, snaps
 }
 
 // definedOnly keeps the services of names that the restored compose file
-// defines: a metadata.txt written before issue #26 may list an orphan
+// defines: a legacy metadata.txt may list an orphan
 // (a container whose service was no longer in the file) as running, and
 // compose refuses to start it. If the stack cannot be read, names is kept.
 func (p *Pipeline) definedOnly(ctx context.Context, log *slog.Logger, dir string, names []string) []string {

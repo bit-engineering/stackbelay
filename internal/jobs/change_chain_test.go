@@ -20,7 +20,7 @@ func okApply(context.Context, []docker.ServiceState, []string) ([]string, []stri
 	return []string{"app"}, []string{"app"}, true, nil
 }
 
-// Issue #76: the worker walks the method chain at job start; an entry that
+// The worker walks the method chain at job start; an entry that
 // fails at runtime (repository unreachable) is unavailable and the next
 // entry wins — with exactly one warning (the tried-position logging
 // policy), the per-entry skip info-logged.
@@ -57,7 +57,8 @@ func TestChangeChainResticUnreachableFallsToTar(t *testing.T) {
 }
 
 // Reached after an earlier entry failed at runtime, continue-without runs
-// loudly — the manager put it in the chain behind the issue #77 gate.
+// loudly — the manager puts it in the chain only behind the
+// continue-without env gate.
 func TestChangeChainResticUnreachableContinuesNone(t *testing.T) {
 	e := newEnv(t)
 	e.restic.failCheckRepo = errBoom
@@ -75,7 +76,7 @@ func TestChangeChainResticUnreachableContinuesNone(t *testing.T) {
 }
 
 // Continue-without as the chain's winner runs — the manager put it in the
-// chain only behind the issue #77 env gate and the guarded settings-UI
+// chain only behind the continue-without env gate and the guarded settings-UI
 // edit, so the worker does not re-check a per-job confirmation.
 func TestChangeChainNoneWinnerRuns(t *testing.T) {
 	e := newEnv(t)
@@ -103,7 +104,7 @@ func TestChangeChainExhausted(t *testing.T) {
 	}
 }
 
-// Issue #76 logging policy: the first tried entry winning is the standing
+// Logging policy: the first tried entry winning is the standing
 // configuration — a single-entry none list is quiet (info), no per-job
 // alarm.
 func TestChangeChainNoneWinnerLogsQuietly(t *testing.T) {
@@ -142,7 +143,7 @@ func TestChangeChainNoneAfterFailureLogsLoudly(t *testing.T) {
 
 // An entry unavailable by configuration (drop) is not tried: skipped with
 // an info reason and not counted as a position — the first tried entry
-// winning stays quiet (issue #76 logging policy).
+// winning stays quiet (info, no per-job alarm).
 func TestChangeChainDroppedEntrySkippedQuietly(t *testing.T) {
 	var buf bytes.Buffer
 	e := newEnv(t)

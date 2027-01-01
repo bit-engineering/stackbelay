@@ -23,7 +23,7 @@ func TestUpdate(t *testing.T) {
 		up      = "docker.Up app,db"
 		healthy = "docker.WaitHealthy"
 		start   = "docker.Start app,db" // old containers again
-		delta   = "docker.Services"     // state-delta capture (issue #70)
+		delta   = "docker.Services"     // state-delta capture
 		after   = "docker.Services"     // images after the change
 	)
 	tests := []struct {
@@ -86,7 +86,7 @@ func TestUpdate(t *testing.T) {
 			wantErr:   "not rolled back (continue-without)",
 		},
 		{
-			// Issue #70: the health wait fails AND a new problem appears
+			// The health wait fails AND a new problem appears
 			// (app unhealthy after, fine before) — rollback is due, but
 			// continue-without has no rollback point: loud failure.
 			name: "unhealthy with continue-without: no rollback",
@@ -99,7 +99,7 @@ func TestUpdate(t *testing.T) {
 			wantErr:   "not rolled back (continue-without)",
 		},
 		{
-			// Issue #70: the health wait fails, but the only problem after
+			// The health wait fails, but the only problem after
 			// (app unhealthy) was already there before the change — the
 			// change is accepted with a note, not rolled back.
 			name: "pre-existing unhealthy with continue-without: accepted with note",
@@ -158,7 +158,7 @@ func TestUpdate(t *testing.T) {
 			wantRes:   ChangeResult{Unchanged: true},
 		},
 		{
-			// Issue #40: the compose file leaves out ":latest"; Docker
+			// The compose file leaves out ":latest"; Docker
 			// reports the container with it. Same image: nothing to do.
 			name: "other spelling of the same image: nothing touched",
 			opts: UpdateOptions{Backup: true},
@@ -267,7 +267,7 @@ func TestUpdateRollback(t *testing.T) {
 		wantCalls []string
 	}{
 		{"up fails", func(e *env) { e.docker.upFailures = 1 }, append(append([]string{}, head...), restore...)},
-		// Issue #70: the health wait fails and a NEW problem appears
+		// The health wait fails and a NEW problem appears
 		// (app unhealthy after, fine before) — rollback.
 		{"unhealthy", func(e *env) {
 			e.docker.failWaitHealthy = errBoom
@@ -275,7 +275,7 @@ func TestUpdateRollback(t *testing.T) {
 			e.docker.afterUp[0].Health = "unhealthy"
 		},
 			append(append(append(append([]string{}, head...), "docker.WaitHealthy"), "docker.Services"), restore...)},
-		// Issue #70: the health wait fails, but the problem after (app
+		// The health wait fails, but the problem after (app
 		// unhealthy) existed before too — accepted with a note, no rollback.
 		{"pre-existing unhealthy: accepted", func(e *env) {
 			e.docker.failWaitHealthy = errBoom
@@ -289,7 +289,7 @@ func TestUpdateRollback(t *testing.T) {
 			tt.setup(e)
 			res, err := e.p.Update(context.Background(), e.stack, UpdateOptions{Backup: true})
 			if tt.name == "pre-existing unhealthy: accepted" {
-				// Issue #70: accepted with a note, nothing rolled back.
+				// Accepted with a note, nothing rolled back.
 				if err != nil {
 					t.Fatalf("err = %v", err)
 				}

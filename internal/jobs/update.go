@@ -13,14 +13,14 @@ import (
 
 // UpdateOptions control an update job.
 type UpdateOptions struct {
-	// Methods is the ordered rollback-method chain (issue #76): the
+	// Methods is the ordered rollback-method chain: the
 	// manager's configuration-level selection from the stack's list,
 	// walked by the worker at job start (see Pipeline.resolveMethod).
 	// Empty derives a single-entry chain from Backup — compatibility for
 	// callers that only know the backup flag (the manual worker commands).
 	Methods []string
-	// MethodDrops lists the entries unavailable by configuration (issue
-	// #76): skipped by the worker's walk, named when no entry wins. See
+	// MethodDrops lists the entries unavailable by configuration:
+	// skipped by the worker's walk, named when no entry wins. See
 	// Spec.MethodDrops.
 	MethodDrops []rollback.Drop
 	// Backup derives the chain when Methods is empty: true means restic,
@@ -88,7 +88,7 @@ func (p *Pipeline) newImages(ctx context.Context, log *slog.Logger, stack stacks
 		switch {
 		case img.ID != "" && img.ID != s.ImageID:
 			log.Info("new image", "service", s.Name, "image", img.Ref)
-		case s.ImageRef != "" && !docker.SameRef(s.ImageRef, img.Ref): // "nginx" = "nginx:latest" (issue #40)
+		case s.ImageRef != "" && !docker.SameRef(s.ImageRef, img.Ref): // "nginx" = "nginx:latest"
 			log.Info("the container runs another image reference than the compose file names (pinned by a restore?)",
 				"service", s.Name, "container_image", s.ImageRef, "compose_image", img.Ref)
 		default:

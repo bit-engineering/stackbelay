@@ -57,7 +57,7 @@ func TestComposeApply(t *testing.T) {
 		"docker.Services", // services of the new file
 		"docker.Up app,db,never,worker",
 		"docker.WaitHealthy",
-		"docker.Services", // state-delta capture (issue #70)
+		"docker.Services", // state-delta capture
 		"docker.Services", // images after the change
 	})
 	if res.Snapshot != "snap-final" || res.RolledBack {
@@ -135,7 +135,7 @@ func TestComposeApplyWithoutBackup(t *testing.T) {
 	}{
 		{"success", nil, "", []string{"docker.Services", "docker.Stop", "docker.Services", "docker.Up app,db,never", "docker.WaitHealthy",
 			"docker.Services", "docker.Services"}, newCompose},
-		// Issue #70: the health wait fails and a new problem appears
+		// The health wait fails and a new problem appears
 		// (app unhealthy after, fine before) — continue-without has no
 		// rollback point: loud failure.
 		{"unhealthy: not rolled back", func(e *env) {
@@ -255,7 +255,7 @@ func readEnv(t *testing.T, e *env) (string, bool) {
 	return string(b), true
 }
 
-// Only the .env changes (issue #71): the compose file stays untouched and
+// Only the .env changes: the compose file stays untouched and
 // the running services are recreated with the new environment.
 func TestComposeApplyEnvOnly(t *testing.T) {
 	e := newEnv(t)
@@ -287,7 +287,7 @@ func TestComposeApplyEnvOnly(t *testing.T) {
 		"docker.Services", // services of the new files
 		"docker.Up app,db,never",
 		"docker.WaitHealthy",
-		"docker.Services", // state-delta capture (issue #70)
+		"docker.Services", // state-delta capture
 		"docker.Services", // images after the change
 	})
 }

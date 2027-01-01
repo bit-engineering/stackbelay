@@ -28,7 +28,7 @@ func (p *Pipeline) Stop(ctx context.Context, stack stacks.Stack) error {
 // file while the stack was stopped) are then created and started with
 // "compose up" for just those services, as "docker compose up -d" would;
 // the existing containers are not recreated. A stack without any
-// containers fails: it was never created (issue #18).
+// containers fails: it was never created.
 func (p *Pipeline) Start(ctx context.Context, stack stacks.Stack) error {
 	log := p.logger().With("stack", stack.Name, "job", "start")
 	if err := requireComplete(stack); err != nil {

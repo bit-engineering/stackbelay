@@ -69,7 +69,7 @@ type fakeDocker struct {
 	// missingImages are references ImageExists reports as absent.
 	missingImages []string
 	// goneImages are references the "registry" no longer has: EnsureImage
-	// fails with docker's "manifest unknown" error (issue #12).
+	// fails with docker's "manifest unknown" error.
 	goneImages []string
 	// upFailures makes the next n Up calls fail with errBoom (in addition to failUp).
 	upFailures int
@@ -89,8 +89,8 @@ type fakeDocker struct {
 	failServicesAfterUp error
 	upSucceeded         bool
 	// afterUp, if set, replaces the services after a successful Up: the
-	// state the stack is really in once the change started. Issue #70
-	// tests model new and pre-existing problems with it (the state-delta
+	// state the stack is really in once the change started. Tests model
+	// new and pre-existing problems with it (the state-delta
 	// capture, imagesChanged and the restore all see it).
 	afterUp []docker.ServiceState
 	// waitHealthyKill, if set, makes the next WaitHealthy call block
@@ -202,8 +202,8 @@ func (f *fakeDocker) Up(ctx context.Context, dir string, composeFiles, services 
 	if err := f.failUp; err != nil {
 		return err
 	}
-	// Model the up's effect on the state (issue #70 tests read the state
-	// after the change): the started services run now. afterUp, if set,
+	// Model the up's effect on the state: the started services run now.
+	// afterUp, if set,
 	// is the authoritative post-up state and supersedes this.
 	markRunning := func(list []docker.ServiceState) {
 		for i := range list {

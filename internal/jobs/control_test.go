@@ -150,7 +150,7 @@ func TestUpAndDown(t *testing.T) {
 	if err := e.p.Up(context.Background(), e.stack); err != nil {
 		t.Fatal(err)
 	}
-	// db's image is missing: pulled first, with progress (issue #28).
+	// db's image is missing: pulled first, with progress.
 	assertCalls(t, e.calls.list(), []string{"docker.Services", "docker.ConfiguredImages app,db,tool,never", "docker.Pull db",
 		"docker.UpAll", "docker.WaitHealthy"})
 
@@ -179,7 +179,7 @@ func TestUpAndDown(t *testing.T) {
 	assertCalls(t, e.calls.list(), []string{"docker.Services"})
 }
 
-// Pulling the missing images first (issue #28) never stops a start: if the
+// Pulling the missing images first never stops a start: if the
 // check or the pull fails, compose up runs anyway and pulls itself.
 func TestUpPullMissingFailures(t *testing.T) {
 	for _, tc := range []struct {

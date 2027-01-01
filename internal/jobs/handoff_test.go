@@ -49,7 +49,7 @@ func TestUpdateSpecRoundTrip(t *testing.T) {
 	}
 }
 
-// Issue #76: a change spec carries the rollback-method chain and the
+// A change spec carries the rollback-method chain and the
 // entries dropped by configuration.
 func TestUpdateSpecChainRoundTrip(t *testing.T) {
 	for _, want := range []Spec{
@@ -75,7 +75,7 @@ func TestUpdateSpecChainRoundTrip(t *testing.T) {
 	}
 }
 
-// Job directories written before issue #41 may carry only_if_new; it is
+// Job directories written by older versions may carry only_if_new; it is
 // accepted (the manager reads them when it rebuilds its job list) and
 // ignored.
 func TestReadSpecObsoleteOnlyIfNew(t *testing.T) {
@@ -107,7 +107,7 @@ func TestComposeApplySpecRoundTrip(t *testing.T) {
 	}
 }
 
-// Only the .env changed (issue #71); an empty EnvBaseSHA256 means the file
+// Only the .env changed; an empty EnvBaseSHA256 means the file
 // did not exist when the editor opened and is created by the job.
 func TestComposeApplyEnvOnlySpecRoundTrip(t *testing.T) {
 	dir := t.TempDir()
@@ -164,8 +164,8 @@ func TestReadSpecRejects(t *testing.T) {
 		{"backup with pinned images", `{"version":1,"id":"` + testJobID + `","type":"backup","stack":"web","pin_images":true}`},
 		{"tag fallback without pinning", `{"version":1,"id":"` + testJobID + `","type":"restore","stack":"web","snapshot_id":"0123abcd","tag_fallback":true}`},
 		{"tag fallback on a backup", `{"version":1,"id":"` + testJobID + `","type":"backup","stack":"web","tag_fallback":true}`},
-		{"removed option no_pre_stop (#34)", `{"version":1,"id":"` + testJobID + `","type":"update","stack":"web","no_pre_stop":true}`},
-		{"removed option pre_stop (#34)", `{"version":1,"id":"` + testJobID + `","type":"backup","stack":"web","pre_stop":true}`},
+		{"removed option no_pre_stop", `{"version":1,"id":"` + testJobID + `","type":"update","stack":"web","no_pre_stop":true}`},
+		{"removed option pre_stop", `{"version":1,"id":"` + testJobID + `","type":"backup","stack":"web","pre_stop":true}`},
 		{"carry-over outside the stack", `{"version":1,"id":"` + testJobID + `","type":"restore","stack":"web","snapshot_id":"0123abcd","carry_over_jobs":"../manager/data"}`},
 		{"absolute carry-over", `{"version":1,"id":"` + testJobID + `","type":"restore","stack":"web","snapshot_id":"0123abcd","carry_over_jobs":"/data/jobs"}`},
 		{"update with snapshot", `{"version":1,"id":"` + testJobID + `","type":"update","stack":"web","snapshot_id":"0123abcd"}`},
@@ -191,8 +191,8 @@ func TestReadSpecRejects(t *testing.T) {
 		{"cleanup options on a backup", `{"version":1,"id":"` + testJobID + `","type":"backup","stack":"web","image_min_age_hours":5}`},
 		{"stack job without stack", `{"version":1,"id":"` + testJobID + `","type":"backup"}`},
 		{"import on a backup", `{"version":1,"id":"` + testJobID + `","type":"backup","stack":"web","import":true}`},
-		{"removed option in_place (#33)", `{"version":1,"id":"` + testJobID + `","type":"restore","stack":"web","snapshot_id":"0123abcd","in_place":true}`},
-		{"removed option skip_safety_snapshot (#33)", `{"version":1,"id":"` + testJobID + `","type":"restore","stack":"web","snapshot_id":"0123abcd","skip_safety_snapshot":true}`},
+		{"removed option in_place", `{"version":1,"id":"` + testJobID + `","type":"restore","stack":"web","snapshot_id":"0123abcd","in_place":true}`},
+		{"removed option skip_safety_snapshot", `{"version":1,"id":"` + testJobID + `","type":"restore","stack":"web","snapshot_id":"0123abcd","skip_safety_snapshot":true}`},
 		{"negative download limit", `{"version":1,"id":"` + testJobID + `","type":"restore","stack":"web","snapshot_id":"0123abcd","limit_download_kib":-5}`},
 		{"download limit on an update", `{"version":1,"id":"` + testJobID + `","type":"update","stack":"web","limit_download_kib":5}`},
 		{"bad trigger", `{"version":1,"id":"` + testJobID + `","type":"backup","stack":"web","trigger":"cron"}`},

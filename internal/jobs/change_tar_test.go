@@ -13,8 +13,8 @@ import (
 	"github.com/bit-engineering/stackbelay/internal/snapshot"
 )
 
-// tarChange builds a change job with the tar rollback method (issue #76)
-// whose apply runs modify (simulating a compose apply that rewrites stack
+// tarChange builds a change job with the tar rollback method; its apply
+// runs modify (simulating a compose apply that rewrites stack
 // files) and then starts and verifies app.
 func tarChange(modify func() error) change {
 	return change{
@@ -76,7 +76,7 @@ func TestTarChangeRollback(t *testing.T) {
 	writeStackFile(t, e.stack.Dir, "old.txt", "old")
 	e.docker.failWaitHealthy = errBoom
 
-	// Issue #70: a new problem after the up (app unhealthy, fine
+	// A new problem after the up (app unhealthy, fine
 	// before) — the state delta rolls the change back.
 	e.docker.afterUp = append([]docker.ServiceState(nil), e.docker.services...)
 	e.docker.afterUp[0].Health = "unhealthy"
@@ -140,7 +140,7 @@ func TestTarChangeFailedRollbackRetainsSnapshot(t *testing.T) {
 	e := newEnv(t)
 	e.docker.failWaitHealthy = errBoom
 
-	// Issue #70: a new problem after the up (app unhealthy, fine
+	// A new problem after the up (app unhealthy, fine
 	// before) — the state delta rolls the change back.
 	e.docker.afterUp = append([]docker.ServiceState(nil), e.docker.services...)
 	e.docker.afterUp[0].Health = "unhealthy"

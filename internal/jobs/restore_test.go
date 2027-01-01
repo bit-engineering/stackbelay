@@ -21,7 +21,7 @@ func restoreCall(exclude ...string) string {
 }
 
 // assertNoSideDirs checks that a restore created no sibling directories
-// (staging or previous version, as before issue #33).
+// (staging or a previous version).
 func assertNoSideDirs(t *testing.T, e *env) {
 	t.Helper()
 	side, _ := filepath.Glob(e.stack.Dir + ".*")

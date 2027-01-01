@@ -28,7 +28,7 @@ const (
 )
 
 // ContainerLogPiper captures the live container logs of a stack during a
-// job (issue #61). The pipeline calls Start before the first state-changing
+// job. The pipeline calls Start before the first state-changing
 // Docker operation (stop, start, up, down); the worker calls Stop when the
 // job ends.
 type ContainerLogPiper interface {
@@ -44,7 +44,7 @@ type ContainerLogPiper interface {
 type Pipeline struct {
 	Docker docker.Client
 	Restic restic.Runner
-	// Reflink is the reflink snapshot engine (issue #78); nil makes the
+	// Reflink is the reflink snapshot engine; nil makes the
 	// reflink chain entry unavailable. The worker wires snapshot.Engine{},
 	// tests a fake.
 	Reflink snapshot.Reflinker
@@ -62,8 +62,7 @@ type Pipeline struct {
 	// Progress receives the phases of the job (nil: none are reported).
 	// restic's transfer progress reaches it directly from restic.CLI.
 	Progress ProgressReporter
-	// LogPiper captures the stack's container logs during the job
-	// (issue #61); nil: no capture.
+	// LogPiper captures the stack's container logs during the job; nil: no capture.
 	LogPiper ContainerLogPiper
 	// phasePrefix marks the phases of a rollback ("rollback: ").
 	phasePrefix string
@@ -73,8 +72,8 @@ type Pipeline struct {
 	// RollbackTimeout bounds the rollback of a failed update; default
 	// DefaultRollbackTimeout.
 	RollbackTimeout time.Duration
-	// Downtime gives a job the right to stop its stack (a downtime slot,
-	// issue #36); nil: no limit (a worker run by hand).
+	// Downtime gives a job the right to stop its stack (a downtime slot);
+	// nil: no limit (a worker run by hand).
 	Downtime DowntimeGate
 	// DowntimeTimeout bounds stop -> final snapshot of a backup, update or
 	// compose apply; 0: none. When it runs out, the final snapshot is
@@ -89,7 +88,7 @@ type Pipeline struct {
 // StackDowntime returns when the job stopped the running stack (first
 // stop) and when it started it again (last successful start after that);
 // stopped is zero if the job stopped no running stack, started is zero if
-// the stack was not started again. The summary sums these (issue #48).
+// the stack was not started again. The summary sums these.
 func (p *Pipeline) StackDowntime() (stopped, started time.Time) {
 	return p.stoppedAt, p.startedAt
 }
@@ -115,7 +114,7 @@ func (p *Pipeline) logger() *slog.Logger {
 	return p.Logger
 }
 
-// startLogPipe begins capturing the stack's container logs (issue #61).
+// startLogPipe begins capturing the stack's container logs.
 // It is called before the first state-changing Docker operation (stop,
 // start, up, down) in each pipeline. A nil LogPiper does nothing.
 func (p *Pipeline) startLogPipe(ctx context.Context, dir string) {
@@ -155,7 +154,7 @@ func requireComplete(stack stacks.Stack) error {
 // checks that the compose project belongs to dir) and leaves out orphans:
 // containers of services that are no longer in the compose file. Compose
 // refuses to start, recreate or pull those ("no such service"), so no job
-// touches them; they are logged once (issue #26). The host cleanup removes
+// touches them; they are logged once. The host cleanup removes
 // them when they are stopped.
 func (p *Pipeline) services(ctx context.Context, log *slog.Logger, dir string) ([]docker.ServiceState, error) {
 	all, err := p.Docker.Services(ctx, dir)
@@ -178,7 +177,7 @@ func (p *Pipeline) services(ctx context.Context, log *slog.Logger, dir string) (
 }
 
 // pullMissing pulls the images of services that are not present locally
-// before a "compose up" (issue #28). Compose would pull them itself, but
+// before a "compose up". Compose would pull them itself, but
 // silently; Pull reports the progress to the job page (bytes, per-image
 // status) like an update's pull. Only missing images are pulled, so a tag
 // never moves to a newer image here. A failure is only logged: compose up

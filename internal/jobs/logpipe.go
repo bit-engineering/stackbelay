@@ -12,7 +12,7 @@ import (
 )
 
 // FileLogPiper pipes the live container logs of a stack to a file in the
-// job directory (issue #61). It runs "docker compose logs --follow
+// job directory. It runs "docker compose logs --follow
 // --tail 20" in a goroutine, reconnecting when the stream ends (e.g.,
 // containers are stopped and recreated mid-job).
 type FileLogPiper struct {
