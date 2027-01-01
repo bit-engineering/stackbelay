@@ -11,6 +11,6 @@
 | Version and release | [CODING-STYLE.md](CODING-STYLE.md) "Versioning" → [RELEASE.md](RELEASE.md) |
 | Run tests | [TESTING.md](TESTING.md) |
 | Write a project `AGENTS.md` during setup | [AGENTS.template.md](AGENTS.template.md) |
-| Understand why a rule exists | issue #1 in this repo (decision log) |
+| Understand why a rule exists | the issue tracker (discussions and decisions) |
 
 Every document carries an **audience header line** at the top. The organization rules (flat files, size limit, no file moves, living document) are defined in [CODING-STYLE.md](CODING-STYLE.md), "Documentation rules".
