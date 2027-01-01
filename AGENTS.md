@@ -7,10 +7,7 @@ Binding: read [docs/CODING-STYLE.md](docs/CODING-STYLE.md) before writing or rev
 
 ## External posting rule (standing)
 
-Before posting, commenting, filing issues/PRs, or changing anything in any
-project or service outside the repository currently being worked in, always:
-1. Ask first. 2. Display the FULL text to be posted or changed. 3. Wait for
-explicit confirmation. Reading, searching, and drafting need no confirmation.
+Before posting, commenting, filing issues/PRs, or changing anything in any project or service outside the repository currently being worked in, always: 1. Ask first. 2. Display the FULL text to be posted or changed. 3. Wait for explicit confirmation. Reading, searching, and drafting need no confirmation.
 
 workflow: dev-main
 
@@ -36,7 +33,10 @@ workflow: dev-main
 - [project] docs/security.md — threat model
 - [project] docs/configuration.md — configuration reference
 
-Project-specific content lives in the [project] files above — never inside
-synced files, so upstream patches stay cleanly applicable. StackBelay's user
-documentation (overview, backups, restore, …) also lives in `docs/`, next to
-the synced conventions docs; `docs/README.md` routes the conventions docs.
+Project-specific content (build commands, layout, architecture) lives in the
+[project] files above — prefer these. Local modifications of synced files are
+allowed when they stay diff-friendly (additive; no rewrites of upstream lines);
+the sync script flags patches that no longer apply cleanly for hand-merging.
+StackBelay's user documentation (overview, backups, restore, …) also lives in
+`docs/`, next to the synced conventions docs; `docs/README.md` routes the
+conventions docs.
